@@ -1,6 +1,6 @@
 # Visual Agent Runtime
 
-面向 Windows 10/11 x64 的桌面视觉自动化运行时。M0.3 已支持通过 Python 接口提交、查询、暂停、恢复和取消任务。项目目标、模块协作和架构决策见 [V1.0 架构总览](docs/visual-agent-architecture-v1.0.md)。里程碑、测试要求与版本规划见[开发与验收](docs/development.md)。
+面向 Windows 10/11 x64 的桌面视觉自动化运行时。当前可通过 Python 接口运行和控制模拟任务，用 SQLite 查询状态与事件。详见[架构总览](docs/visual-agent-architecture-v1.0.md)和[开发计划](docs/development.md)。
 
 ## 本地运行
 
@@ -13,31 +13,23 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
-## 运行两步任务
+## 运行模拟任务
 
-安装后可用以下示例验证调度与持久化。示例执行器仅返回步骤名称，临时数据库会在示例结束后清理。使用默认的 `build_runtime(executor)` 可将数据保存到 `data/agent.db`。
+安装后运行以下 Python 示例。它使用临时数据库，将 JSON 日志写入标准错误流，不会操作真实桌面。
 
 ```python
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from visual_agent.adapters.mock_executor import MockActionExecutor, demo_steps
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import AgentTask, TaskState
-from visual_agent.ports.executors import ActionResult, ActionSpec, Outcome
-
-
-class ExampleExecutor:
-    def supports(self, action_type):
-        return action_type in {"observe", "verify"}
-
-    def execute(self, action, context):
-        return ActionResult(Outcome.SUCCEEDED, output={"step": action.action_type})
-
 
 with TemporaryDirectory() as folder:
-    runtime = build_runtime(ExampleExecutor(), Path(folder) / "demo.db")
+    runtime = build_runtime(MockActionExecutor(), Path(folder) / "demo.db", log_stream=sys.stderr)
     runtime.start()
     try:
         now = datetime.now(UTC)
@@ -45,16 +37,15 @@ with TemporaryDirectory() as folder:
             task_id=uuid4(), request_id="demo-1", task_type="demo",
             goal={"target": "demo"}, created_at=now, updated_at=now,
         )
-        task_id = runtime.submit(task, [ActionSpec("observe"), ActionSpec("verify")])
+        task_id = runtime.submit(task, demo_steps())
         runtime.wait_until_idle(timeout=5)
         assert runtime.get_task(task_id).status == TaskState.SUCCEEDED
-        print([action.output for action in runtime.list_actions(task_id)])
-        print([event.event_type for event in runtime.list_events(task_id)])
+        print([(a.action_type, a.attempt) for a in runtime.list_actions(task_id)])
     finally:
         runtime.shutdown()
 ```
 
-在动作执行期间，调用线程可通过 `pause(task_id)`、`resume(task_id)` 和 `cancel(task_id)` 控制任务。暂停在步骤边界生效，超时与取消行为见[调度与控制约定](docs/modules/runtime.md#调度与控制约定)。
+预期输出为 `[('observe', 1), ('move', 2), ('verify', 1)]`，其中移动首次失败，重试成功。可按[模拟场景](docs/modules/adapters.md#模拟场景)调整结果和耗时，暂停、恢复和取消见[调度与控制约定](docs/modules/runtime.md#调度与控制约定)。
 
 ## 模块设计与实现进度
 
@@ -64,7 +55,7 @@ with TemporaryDirectory() as folder:
 | [`ports`](docs/modules/ports.md) | 执行器、仓储、工作单元、时钟与 ID 生成协议 |
 | [`application`](docs/modules/application.md) | CLI 入口，支持帮助和版本查询 |
 | [`runtime`](docs/modules/runtime.md) | 单工作线程串行调度、任务控制与状态查询 |
-| [`infrastructure`](docs/modules/infrastructure.md) | SQLite 迁移、仓储、事务、UTC 时钟与 UUID |
-| [`adapters`](docs/modules/adapters.md) | 预留 Mock 动作执行器 |
+| [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
+| [`adapters`](docs/modules/adapters.md) | 模拟动作执行器与三步演示任务 |
 
-存储层示例见[创建任务并读取事件](docs/modules/infrastructure.md#创建任务并读取事件)。下一阶段将实现可配置的 Mock 执行器和结构化日志，详见 [M0.4 开发计划](docs/development.md#模拟执行)。
+省略数据库路径时，任务保存在 `data/agent.db`。存储示例见[创建任务并读取事件](docs/modules/infrastructure.md#创建任务并读取事件)。

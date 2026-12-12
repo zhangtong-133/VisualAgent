@@ -2,18 +2,21 @@
 
 [架构总览](../visual-agent-architecture-v1.0.md) · [源码目录](../../src/visual_agent/adapters/) · [开发与验收](../development.md)
 
-MockActionExecutor 实现同步 [ActionExecutor 接口](ports.md#actionexecutor)。它根据 `action_type` 判断是否支持动作，读取动作输入和 [ExecutionContext](runtime.md#executioncontext)，将执行结果返回给 Runtime。任务状态由 Runtime 按[领域规则](domain.md)推进。
+`MockActionExecutor` 实现[同步执行器接口](ports.md#actionexecutor)。`demo_steps()` 提供[三步演示任务](../../README.md#运行模拟任务)。
 
 ## 模拟场景
 
-| 场景 | 模拟行为 | Runtime 验证重点 |
-| --- | --- | --- |
-| 成功 | 返回已确认的执行结果 | 保存输出和成功事件，继续下一步或结束任务 |
-| 失败 | 返回明确的失败原因 | 检查重试预算，保留逻辑动作 ID |
-| 超时 | 模拟超过执行期限 | 区分已确认失败与结果未知，避免重复执行 |
-| 结果不确定 | 无法确认外部动作是否生效 | 进入恢复流程，确认结果前暂停重放 |
-| 执行耗时 | 模拟动作持续运行 | 验证暂停和取消请求在安全边界生效 |
+通过 `ActionSpec.input` 设置 `outcomes`，例如 `["failure", "success"]`。按动作的 `attempt` 取值，超出列表时沿用最后一项。默认成功，重试次数由 `max_attempts` 限定。
+
+| 结果 | 行为 |
+| --- | --- |
+| `success` | 返回步骤名与尝试次数 |
+| `failure` | 已确认失败，可重试 |
+| `timeout` | 已确认未生效的超时，可重试 |
+| `unknown` | 外部效果未知，任务进入恢复状态 |
+
+`delay_ms` 模拟耗时，`timeout_ms` 限制等待时间，均为非负整数。达到时限按超时处理，结果未知时仍须核实。等待可被取消信号打断，暂停在步骤结束后生效。
 
 ## 扩展适配器
 
-新增视觉感知、规划或动作适配器时，沿用统一的调度入口。具体动作的中断能力、安全停止边界和最大等待时间由适配器说明。需要确认外部动作是否生效时，按[接口契约](ports.md)扩展验证能力。恢复判定见 [Runtime](runtime.md#恢复策略)，跨模块测试场景见[故障注入测试](../development.md#故障注入测试)。
+新增适配器时说明可中断条件、停止边界和最长等待时间。外部效果无法确认时返回 `UNKNOWN`，交由 [Runtime 核实](runtime.md#恢复策略)。

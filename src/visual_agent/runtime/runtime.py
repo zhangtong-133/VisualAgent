@@ -1,6 +1,7 @@
 """面向应用层的同步任务接口。每次操作都通过工厂获取独立工作单元。"""
 
 from collections.abc import Callable, Sequence
+from logging import Logger
 from uuid import UUID
 
 from visual_agent.domain.models import AgentAction, AgentEvent, AgentTask
@@ -20,9 +21,10 @@ class AgentRuntime:
         clock: Clock,
         ids: IDGenerator,
         control_timeout: float = 5.0,
+        logger: Logger | None = None,
     ):
         self._work = work
-        self._scheduler = Scheduler(TaskManager(work, clock, ids), executor, control_timeout)
+        self._scheduler = Scheduler(TaskManager(work, clock, ids), executor, control_timeout, logger)
 
     def start(self) -> None:
         self._scheduler.start()

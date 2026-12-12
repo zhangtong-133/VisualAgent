@@ -84,16 +84,30 @@ class SQLiteEventRepository:
     def __init__(self, db: sqlite3.Connection, ids: IDGenerator):
         self.db = db
         self.ids = ids
+        self._first_sequence: int | None = None
 
     def append(self, event: AgentEvent) -> None:
         if not self.db.in_transaction:
             raise RuntimeError("A write requires an active unit of work")
-        self.db.execute(
+        cursor = self.db.execute(
             """INSERT INTO agent_events
                (event_id, task_id, action_id, event_type, payload, created_at)
                VALUES (:event_id, :task_id, :action_id, :event_type, :payload, :created_at)""",
             _encode(event),
         )
+        if self._first_sequence is None:
+            self._first_sequence = cursor.lastrowid
+
+    def transaction_events(self) -> list[AgentEvent]:
+        """在提交前读取当前写事务新增的事件，自动排除已回滚的保存点。"""
+        if self._first_sequence is None or not self.db.in_transaction:
+            return []
+        rows = self.db.execute(
+            """SELECT event_id, task_id, action_id, event_type, payload, created_at
+               FROM agent_events WHERE event_seq >= ? ORDER BY event_seq""",
+            (self._first_sequence,),
+        )
+        return [AgentEvent(**_decode(row)) for row in rows]
 
     def record(
         self, entity: AgentTask | AgentAction, event_type: str, at: datetime,

@@ -1,10 +1,12 @@
 """为同步工作单元管理 SQLite 连接和事务边界。"""
 
 import sqlite3
+from logging import Logger
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from visual_agent.infrastructure.logging import log_event
 from visual_agent.infrastructure.system import SystemClock, UUIDGenerator
 from visual_agent.ports.unit_of_work import Clock, IDGenerator
 
@@ -19,10 +21,12 @@ class SQLiteUnitOfWork:
         *,
         clock: Clock | None = None,
         ids: IDGenerator | None = None,
+        logger: Logger | None = None,
     ):
         self.path = Path(path)
         self.clock = clock if clock is not None else SystemClock()
         self.ids = ids if ids is not None else UUIDGenerator()
+        self.logger = logger
         self._connection: sqlite3.Connection | None = None
 
     def __enter__(self) -> Self:
@@ -49,7 +53,12 @@ class SQLiteUnitOfWork:
     def commit(self) -> None:
         if self._connection is None:
             raise RuntimeError("Unit of work is closed")
+        # 释放写锁前固定本次事务的范围，提交成功后再输出，避免记录回滚事件。
+        events = self.events.transaction_events() if self.logger is not None else []
         self._connection.commit()
+        if self.logger is not None:
+            for event in events:
+                log_event(self.logger, event)
 
     def rollback(self) -> None:
         if self._connection is None:

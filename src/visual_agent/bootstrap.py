@@ -2,7 +2,9 @@
 
 from functools import partial
 from pathlib import Path
+from typing import TextIO
 
+from visual_agent.infrastructure.logging import create_logger
 from visual_agent.infrastructure.persistence import SQLiteUnitOfWork
 from visual_agent.infrastructure.system import SystemClock, UUIDGenerator
 from visual_agent.ports.executors import ActionExecutor
@@ -14,8 +16,12 @@ def build_runtime(
     path: str | Path = "data/agent.db",
     *,
     control_timeout: float = 5.0,
+    log_stream: TextIO | None = None,
 ) -> AgentRuntime:
     clock = SystemClock()
     ids = UUIDGenerator()
-    work = partial(SQLiteUnitOfWork, path, clock=clock, ids=ids)
-    return AgentRuntime(work, executor, clock=clock, ids=ids, control_timeout=control_timeout)
+    logger = create_logger(log_stream) if log_stream is not None else None
+    work = partial(SQLiteUnitOfWork, path, clock=clock, ids=ids, logger=logger)
+    return AgentRuntime(
+        work, executor, clock=clock, ids=ids, control_timeout=control_timeout, logger=logger,
+    )

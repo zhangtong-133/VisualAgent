@@ -143,31 +143,4 @@ SQLite 事务只能保证数据库内部原子性，不能保证外部动作与�
 
 ## 日志与可观测性
 
-第一版必须具备基本可观测能力。
-
-建议采用结构化日志，每条日志至少包含：
-
-```text
-timestamp
-level
-module
-task_id
-action_id
-event_type
-message
-```
-
-重点观测：
-
-- Task 创建和状态转换。
-- Action 执行时间。
-- Action 成功率。
-- Action 重试次数。
-- Task 执行总耗时。
-- 恢复成功率。
-- Runtime 启动和关闭情况。
-- 数据库异常。
-
-重要日志和事件必须能通过 task_id 串联。
-
-若外部动作已执行，但结果写入前进程退出，[Runtime 的恢复流程](runtime.md#恢复策略)负责判定能否继续。
+`build_runtime(..., log_stream=sys.stderr)` 开启逐行 JSON 日志。生命周期事件在事务提交后输出，按 `task_id`、`action_id` 和 `attempt` 关联。`ActionExecuted` 单独记录执行器返回的结果、实际耗时（`duration_ms`）和错误原因。持久化状态以 SQLite 为准。
