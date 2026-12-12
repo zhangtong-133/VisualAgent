@@ -38,8 +38,8 @@ def add_matching_options(parser: argparse.ArgumentParser) -> None:
 
 
 def observe_files(
-    args: argparse.Namespace, *templates: Path, min_size: tuple[int, int] = (1, 1),
-    reject_template_ties: bool = False,
+    args: argparse.Namespace, *templates: Path, region: tuple[int, int, int, int] | None = None,
+    min_size: tuple[int, int] = (1, 1), reject_template_ties: bool = False,
 ) -> list[Observation]:
     """先校验所有模板，再读取一次画面，确保多个位置来自同一帧。"""
     try:
@@ -48,17 +48,20 @@ def observe_files(
     except ImportError as error:
         raise RuntimeError(VISION_INSTALL_HINT) from error
 
-    region = BoundingBox(*args.region) if args.region is not None else None
-    if region is not None and (
-        region.x < 0 or region.y < 0 or region.width < min_size[0] or region.height < min_size[1]
+    # 早期 Python 调用方单独传入 region，CLI 则从解析后的参数读取。
+    if region is None:
+        region = getattr(args, "region", None)
+    area = BoundingBox(*region) if region is not None else None
+    if area is not None and (
+        area.x < 0 or area.y < 0 or area.width < min_size[0] or area.height < min_size[1]
     ):
         raise ValueError("裁剪区域起点不能为负，宽高须为正且每个格子至少需要一个像素")
     targets = [(path.name, read_image(path)) for path in templates]
     for _, target in targets:
         validate_target(target, args.method)
-    frame = read_frame(args.image, screen=args.screen)
-    if region is not None:
-        frame = frame.crop(region)
+    frame = read_frame(None if args.screen else args.image, screen=args.screen)
+    if area is not None:
+        frame = frame.crop(area)
     return [
         observe(
             frame, target, name=name, method=args.method, threshold=args.threshold,

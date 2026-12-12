@@ -139,6 +139,38 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual((task["status"], action.error_code, action.attempt), ("FAILED", "STALE_FRAME", 3))
                 self.assertNotIn("feedback", action.output)
 
+    def test_future_or_unrelated_frame_cannot_confirm_arrival(self):
+        observe = GridEnvironment.observe
+
+        def misaligned(env):
+            world = observe(env)
+            if env.position == env.state.position:
+                return world
+            return replace(world, frame=replace(world.frame, **change))
+
+        for change in (
+            {"captured_at": datetime.now(UTC) + timedelta(days=1)},
+            {"source": "other"},
+            {"source_size": (500, 500)},
+        ):
+            with self.subTest(change=change), patch.object(GridEnvironment, "observe", misaligned):
+                task = self.create(target=[1, 0])
+                self.assertEqual(task["status"], "FAILED")
+                self.assertNotIn("feedback", task["actions"][0].output)
+
+    def test_stale_initial_frame_does_not_authorize_movement(self):
+        observe = GridEnvironment.observe
+
+        def cached(env):
+            world = observe(env)
+            old = replace(world.frame, captured_at=world.frame.captured_at - timedelta(days=1))
+            return replace(world, frame=old)
+
+        with patch.object(GridEnvironment, "observe", cached), patch.object(GridEnvironment, "move") as move:
+            task = self.create()
+        move.assert_not_called()
+        self.assertEqual(task["error_code"], "STALE_FRAME")
+
     def test_pause_keeps_next_step_and_resume_uses_persisted_position(self):
         execute = ControlledExecutor.execute
 
@@ -184,14 +216,15 @@ class NavigationTests(unittest.TestCase):
         execute = ControlledExecutor.execute
         observe = GridEnvironment.observe
         now = datetime.now(UTC)
-        deadline = now + timedelta(seconds=1)
+        deadline = now + timedelta(minutes=1)
 
         def start_attempt(executor, action, context):
-            clock.now.return_value = now
+            clock.now.side_effect = datetime.now
             return execute(executor, action, replace(context, deadline=deadline))
 
         def slow_verification(env):
             if env.position != env.state.position:
+                clock.now.side_effect = None
                 clock.now.return_value = deadline
             return observe(env)
 

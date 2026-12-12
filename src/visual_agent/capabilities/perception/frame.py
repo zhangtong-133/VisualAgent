@@ -1,6 +1,6 @@
 """像素只在视觉模块中使用。定位与规划仅持有不依赖 NumPy 的 FrameInfo。"""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field
 from datetime import UTC, datetime
 
 import numpy as np
@@ -19,14 +19,25 @@ def validate_image(image: Image) -> None:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Frame:
-    info: FrameInfo
-    _data: bytes = field(repr=False)
+class _Capture:
+    """原始帧信息和像素只在采集时绑定一次，视图不能单独替换其中一项。"""
 
-    def __post_init__(self) -> None:
-        width, height = self.info.source_size
-        if not isinstance(self._data, bytes) or len(self._data) != width * height * 3:
-            raise ValueError("帧数据与原图尺寸不一致")
+    info: FrameInfo
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Frame:
+    _capture: _Capture = field(repr=False)
+    region: InitVar[BoundingBox]
+    info: FrameInfo = field(init=False)
+
+    def __post_init__(self, region: BoundingBox) -> None:
+        if not isinstance(self._capture, _Capture):
+            raise ValueError("请通过 Frame.from_image 创建帧")
+        original = self._capture.info
+        info = original if region == original.region else original.crop(region)
+        object.__setattr__(self, "info", info)
 
     @classmethod
     def from_image(
@@ -41,14 +52,14 @@ class Frame:
             calibration_id=calibration_id,
         )
         # 摄像头或调用方可能复用输入数组。只在接收时复制一次，多个识别器共享只读像素。
-        return cls(info, image.tobytes())
+        return cls(_Capture(info, image.tobytes()), info.region)
 
     @property
     def pixels(self) -> Image:
         width, height = self.info.source_size
-        image = np.frombuffer(self._data, dtype=np.uint8).reshape(height, width, 3)
+        image = np.frombuffer(self._capture.data, dtype=np.uint8).reshape(height, width, 3)
         region = self.info.region
         return image[region.y:region.y + region.height, region.x:region.x + region.width]
 
     def crop(self, region: BoundingBox) -> "Frame":
-        return replace(self, info=self.info.crop(region))
+        return Frame(self._capture, self.info.source_box(region))

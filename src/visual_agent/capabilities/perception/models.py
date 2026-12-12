@@ -73,6 +73,13 @@ class FrameInfo:
         # 连续裁剪只累加偏移，不能刷新时间或分配新的帧 ID。
         return replace(self, region=self.source_box(region))
 
+    def same_view(self, other: "FrameInfo") -> bool:
+        """跨帧比较位置时，来源、原图尺寸、裁剪区域和标定必须一致。"""
+        return (
+            self.source == other.source and self.source_size == other.source_size
+            and self.region == other.region and self.calibration_id == other.calibration_id
+        )
+
     def is_fresh(self, max_age: timedelta, *, now: datetime | None = None) -> bool:
         current = datetime.now(UTC) if now is None else now
         if current.utcoffset() is None or max_age < timedelta(0):

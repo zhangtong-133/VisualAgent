@@ -57,6 +57,12 @@ class WorldModel:
     frame: FrameInfo | None = None
 
     def __post_init__(self) -> None:
+        # 直接构造和替换世界快照时也要遵守定位约束，避免长时间持有整张截图。
+        if self.frame is not None:
+            if not isinstance(self.frame, FrameInfo):
+                raise ValueError("世界模型只能携带帧信息")
+            if self.frame.calibration_id != self.grid.calibration_id:
+                raise ValueError("画面与地图标定版本不一致")
         for cell in (self.start, self.goal):
             if cell is None:
                 continue

@@ -42,10 +42,14 @@ def _stop_requested(context: ExecutionContext, delay_ms: int = 0) -> ActionResul
 
 def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     env = GridEnvironment(state)
+    # 栅格环境同步生成画面，两次观察各自限定采集窗口，避免用缓存或未来帧做决策。
+    started = datetime.now(UTC)
     before = env.observe()
     if stop := _stop_requested(context):
         return stop
-    if before.frame is None or not _verified(before, state.position, state.target):
+    if before.frame is None or not started <= before.frame.captured_at <= datetime.now(UTC):
+        return ActionResult(Outcome.FAILED, error_code="STALE_FRAME", retryable=True)
+    if before.grid != state.grid or not _verified(before, state.position, state.target):
         return ActionResult(Outcome.FAILED, error_code="LOCALIZATION_FAILED", retryable=True)
 
     route = plan_route(before)
@@ -60,8 +64,8 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     if stop := _stop_requested(context, state.delay_ms):
         return stop
     requested = route.path[1]
-    move_started = datetime.now(UTC)
     moved = env.move(requested)
+    verification_started = datetime.now(UTC)
     after = env.observe()
     if stop := _stop_requested(context):
         return stop
@@ -69,9 +73,11 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     if (
         after.frame is None
         or after.frame.frame_id == before.frame.frame_id
-        or after.frame.captured_at < move_started
+        or not verification_started <= after.frame.captured_at <= datetime.now(UTC)
     ):
         return ActionResult(Outcome.FAILED, output, error_code="STALE_FRAME", retryable=True)
+    if after.grid != before.grid or not before.frame.same_view(after.frame):
+        return ActionResult(Outcome.FAILED, output, error_code="VIEW_MISMATCH", retryable=True)
     expected = requested if moved else state.position
     output.update(requested=list(requested), after=list(after.start) if after.start is not None else None)
     output["verified"] = _verified(after, expected, state.target)

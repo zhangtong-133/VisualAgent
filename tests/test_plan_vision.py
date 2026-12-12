@@ -1,14 +1,16 @@
 """在合成画面中走通识别、定位与规划，屏幕输入使用替身。"""
 
 import json
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from visual_agent.application.cli import main
 
@@ -18,7 +20,7 @@ if not find_spec("cv2") or not find_spec("numpy"):
 import cv2
 import numpy as np
 
-from visual_agent.capabilities.localization import GridMap, localize
+from visual_agent.capabilities.localization import GridMap, WorldModel, localize
 from visual_agent.capabilities.perception.demo import demo_images, navigation_images
 from visual_agent.capabilities.perception.frame import Frame
 from visual_agent.capabilities.perception.matching import observe
@@ -39,7 +41,9 @@ class VisualPlanningTests(unittest.TestCase):
         marker.write_bytes(cv2.imencode(".png", start)[1].tobytes())
         self.args = ["vision", "--map", str(grid), "--start-template", str(marker),
                      "--goal-template", str(self.goal)]
-        self.capture = self.enterContext(patch("visual_agent.capabilities.perception.sources.capture_screen"))
+        driver = MagicMock()
+        self.enterContext(patch.dict(sys.modules, {"dxcam": driver}))
+        self.capture = driver.create.return_value.__enter__.return_value.grab
         self.capture.return_value = self.frame
 
     def query(self, *args):
@@ -62,7 +66,7 @@ class VisualPlanningTests(unittest.TestCase):
     def test_screen_is_sampled_only_once_for_both_positions(self):
         result = self.query(*self.args, "--screen")
         self.assertEqual(result["cost"], 8)
-        self.capture.assert_called_once_with()
+        self.capture.assert_called_once_with(new_frame_only=False)
 
     def test_snapshot_survives_source_reuse_and_crop_shares_read_only_pixels(self):
         original = Frame.from_image(self.frame)
@@ -87,6 +91,18 @@ class VisualPlanningTests(unittest.TestCase):
             localize(grid, start, observe(second, target))
         with self.assertRaisesRegex(ValueError, "同一帧"):
             localize(grid, observe(self.frame, marker), observe(self.frame, target))
+
+    def test_frame_identity_cannot_be_transplanted_to_other_pixels(self):
+        first = Frame.from_image(self.frame)
+        second = Frame.from_image(np.zeros_like(self.frame))
+        with self.assertRaises((TypeError, ValueError)):
+            replace(second, info=first.info)
+        with self.assertRaises((TypeError, ValueError)):
+            replace(first, _data=second.pixels.tobytes())
+
+    def test_world_snapshot_rejects_raw_pixels(self):
+        with self.assertRaises(ValueError):
+            WorldModel(GridMap(("..",)), (0, 0), (1, 0), frame=Frame.from_image(self.frame))
 
     def test_max_age_rejects_expired_frame_without_returning_a_path(self):
         old = Frame.from_image(self.frame, captured_at=datetime(2000, 1, 1, tzinfo=UTC))

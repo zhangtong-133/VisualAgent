@@ -7,6 +7,12 @@ from visual_agent.capabilities.perception.models import Observation
 from .world import Cell, GridMap, WorldModel
 
 
+def _cell_index(pixel: float, extent: int, count: int) -> int:
+    # 用已知浮点值的精确分数做整除，避免乘法舍入把分界线左侧的点推入下一格。
+    numerator, denominator = pixel.as_integer_ratio()
+    return numerator * count // (denominator * extent)
+
+
 def _locate(grid: GridMap, observation: Observation) -> Cell | None:
     box = observation.box
     if box is None:
@@ -19,8 +25,7 @@ def _locate(grid: GridMap, observation: Observation) -> Cell | None:
     cx, cy = observation.projected_center or (box.x + box.width / 2, box.y + box.height / 2)
     if not (0 <= cx < width and 0 <= cy < height):
         return None
-    # 保留半像素精度，直到换算到栅格后再取整。
-    return int(cx * grid.width / width), int(cy * grid.height / height)
+    return _cell_index(cx, width, grid.width), _cell_index(cy, height, grid.height)
 
 
 def localize(
@@ -33,8 +38,6 @@ def localize(
         raise ValueError("起点与终点必须来自同一帧、同一裁剪区域和标定版本")
     if start.frame_size != frame.size or goal.frame_size != frame.size:
         raise ValueError("识别结果与帧的区域尺寸不一致")
-    if frame.calibration_id != grid.calibration_id:
-        raise ValueError("画面与地图标定版本不一致")
     if max_age is not None and not frame.is_fresh(max_age, now=now):
         raise RuntimeError("画面已过期或采集时间晚于当前时间，请重新采集")
     width, height = frame.size

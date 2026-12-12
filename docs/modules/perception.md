@@ -13,7 +13,7 @@
 
 ## 帧与坐标
 
-[Frame](../../src/visual_agent/capabilities/perception/frame.py) 接收 BGR 数组时复制一次，后续裁剪共享只读像素。[Observation](../../src/visual_agent/capabilities/perception/models.py) 只携带识别结果和 `FrameInfo`。每次采集分配新 ID，`captured_at` 为读取完成时间，`observed_at` 为识别完成时间。两者使用 UTC。文件读取时间与原始拍摄时间可能不同，回放可显式传入 `captured_at`。
+[Frame](../../src/visual_agent/capabilities/perception/frame.py) 接收 BGR 数组时复制一次，裁剪视图共享整帧只读像素。长期保留小视图也会保留原图，记录结果时只保存不含像素的 [Observation](../../src/visual_agent/capabilities/perception/models.py)。每次采集分配新 ID，`captured_at` 为收到画面的时间，`observed_at` 为识别完成时间，均使用 UTC。屏幕采集在驱动释放前固定像素。离线回放可显式传入原始采集时间。
 
 `vision match` 和 `plan vision` 可用 `--region X Y W H` 裁剪。坐标从左上角向右、向下递增，右下边界不含在区域内。`box` 与 `frame_size` 使用局部像素，`source_box` 和 `frame.region` 使用原图像素。屏幕来源的原点为主屏左上角。`to_source` 和 `to_local` 转换点坐标，保留小数。
 

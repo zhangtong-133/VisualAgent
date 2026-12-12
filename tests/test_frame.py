@@ -1,12 +1,13 @@
 """帧身份、坐标和时效检查在未安装视觉依赖时也能运行。"""
 
 import json
+import math
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
-from visual_agent.capabilities.localization import GridMap, localize
+from visual_agent.capabilities.localization import GridMap, WorldModel, localize
 from visual_agent.capabilities.perception.models import BoundingBox, FrameInfo, Observation
 
 
@@ -72,6 +73,19 @@ class FrameInfoTests(unittest.TestCase):
                 localize(replace(self.grid, calibration_id=version), start, goal)
         world = localize(replace(self.grid, calibration_id="v2"), start, goal)
         self.assertEqual(world.frame.calibration_id, "v2")
+        with self.assertRaisesRegex(ValueError, "标定"):
+            WorldModel(self.grid, world.start, world.goal, frame=world.frame)
+
+    def test_projection_stays_on_the_correct_side_of_a_fractional_boundary(self):
+        info = self.info.crop(BoundingBox(1, 2, 8, 8))
+        grid = GridMap(("......",) * 6)
+        start = replace(self.start, frame=info, frame_size=info.size)
+        goal = replace(self.goal, frame=info, frame_size=info.size, box=BoundingBox(6, 6, 2, 2))
+        # 最接近分界线 40/6 的两个浮点值。先乘 6 再取整会把左侧的点舍入到右侧。
+        right = 40 / 6
+        left = math.nextafter(right, 0)
+        world = localize(grid, start, replace(goal, projected_center=(left, right)))
+        self.assertEqual(world.goal, (4, 5))
 
     def test_age_uses_capture_time_even_if_detection_just_finished(self):
         limit = timedelta(seconds=2)

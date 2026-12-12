@@ -143,7 +143,7 @@ def _fit_box(
     if end_x <= x or end_y <= y:
         return _Candidate(None, score, "invalid_geometry", count, inliers)
     # 先用完整投影求中心，避免边界裁剪把中心推向地图内部。
-    center = (float(left + right) / 2, float(top + bottom) / 2)
+    center = ((float(left) + float(right)) / 2, (float(top) + float(bottom)) / 2)
     return _Candidate(
         BoundingBox(x, y, end_x - x, end_y - y), score,
         matches=count, inliers=inliers, projected_center=center,

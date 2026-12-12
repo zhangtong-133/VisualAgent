@@ -1,5 +1,6 @@
 """用已知位置的合成画面检验识别，测试进程不接触真实桌面。"""
 
+import argparse
 import json
 import sys
 import unittest
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from visual_agent.application.cli import main
+from visual_agent.application.vision import observe_files
 
 if not find_spec("cv2") or not find_spec("numpy"):
     raise unittest.SkipTest("需安装 vision 可选依赖才能运行视觉测试")
@@ -21,7 +23,7 @@ import numpy as np
 from visual_agent.capabilities.perception.demo import demo_images
 from visual_agent.capabilities.perception.matching import _fit_box, observe
 from visual_agent.capabilities.perception.models import BoundingBox
-from visual_agent.capabilities.perception.sources import capture_screen, read_image
+from visual_agent.capabilities.perception.sources import capture_screen, read_frame, read_image
 
 
 class MatchingTests(unittest.TestCase):
@@ -129,10 +131,21 @@ class CaptureTests(unittest.TestCase):
     def test_retries_empty_frame_then_releases_camera(self):
         frame, _ = demo_images()
         self.grab.side_effect = [None, frame]
-        self.assertIs(capture_screen(), frame)
+        result = capture_screen()
+        np.testing.assert_array_equal(result, frame)
+        self.assertFalse(np.shares_memory(result, frame))
         self.driver.create.assert_called_once_with(output_color="BGR")
         self.assertEqual(self.grab.call_count, 2)
         self.camera.__exit__.assert_called_once()
+
+    def test_screen_snapshot_is_fixed_before_capture_buffer_is_released(self):
+        frame, _ = demo_images()
+        expected = frame.copy()
+        self.grab.return_value = frame
+        self.camera.__exit__.side_effect = lambda *_: frame.fill(0)
+        snapshot = read_frame(screen=True)
+        np.testing.assert_array_equal(snapshot.pixels, expected)
+        self.assertFalse(frame.any())
 
     def test_no_frame_and_driver_errors_are_not_misses(self):
         self.grab.return_value = None
@@ -153,7 +166,9 @@ class VisionCommandTests(unittest.TestCase):
         self.frame, target = demo_images()
         self.image.write_bytes(cv2.imencode(".png", self.frame)[1].tobytes())
         self.template.write_bytes(cv2.imencode(".png", target)[1].tobytes())
-        self.capture = self.enterContext(patch("visual_agent.capabilities.perception.sources.capture_screen"))
+        driver = MagicMock()
+        self.enterContext(patch.dict(sys.modules, {"dxcam": driver}))
+        self.capture = driver.create.return_value.__enter__.return_value.grab
         self.capture.return_value = self.frame
 
     def query(self, *args):
@@ -185,7 +200,14 @@ class VisionCommandTests(unittest.TestCase):
         self.assertEqual(result["source_box"], {"x": 320, "y": 120, "width": 160, "height": 120})
         self.assertNotIn("pixels", result["frame"])
         self.assertNotIn("_data", result["frame"])
-        self.capture.assert_called_once_with()
+        self.capture.assert_called_once_with(new_frame_only=False)
+
+    def test_python_caller_can_still_supply_region_separately(self):
+        args = argparse.Namespace(screen=True, method="template", threshold=None)
+        result, = observe_files(args, self.template, region=(300, 100, 200, 180))
+        self.assertEqual(result.box, BoundingBox(20, 20, 160, 120))
+        self.assertEqual(result.frame.region, BoundingBox(300, 100, 200, 180))
+        self.capture.assert_called_once_with(new_frame_only=False)
 
     def test_screen_miss_is_a_successful_observation(self):
         result = self.query("match", "--template", str(self.template), "--screen", "--threshold", "1")
@@ -193,7 +215,7 @@ class VisionCommandTests(unittest.TestCase):
         self.assertIsNone(result["box"])
         self.assertIsNone(result["source_box"])
         self.assertTrue(result["frame"]["frame_id"])
-        self.capture.assert_called_once_with()
+        self.capture.assert_called_once_with(new_frame_only=False)
 
     def test_validate_arguments_and_template_before_capture(self):
         args = ["vision", "match", "--template", str(self.template)]
