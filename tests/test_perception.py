@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from visual_agent.capabilities.perception.demo import demo_images
-from visual_agent.capabilities.perception.matching import observe
+from visual_agent.capabilities.perception.matching import _fit_box, observe
 from visual_agent.capabilities.perception.models import BoundingBox
 from visual_agent.capabilities.perception.sources import capture_screen, read_image
 
@@ -41,6 +41,28 @@ class MatchingTests(unittest.TestCase):
         blank = np.zeros_like(self.frame)
         self.assertFalse(observe(blank, self.target).found)
         self.assertEqual(observe(self.target, self.frame).reason, "template_too_large")
+
+    def test_flat_window_has_no_correlation_even_at_zero_threshold(self):
+        result = observe(np.zeros_like(self.frame), self.target, threshold=0)
+        self.assertFalse(result.found)
+        self.assertIsNone(result.score)
+        self.assertEqual(result.reason, "insufficient_contrast")
+
+    def test_faint_mark_is_located_on_a_bright_background(self):
+        # 亮底上只有 4×4 的区域相差两个灰度级，直接计算相关系数可能丢失差值。
+        target = np.full((128, 128, 3), 245, np.uint8)
+        target[62:66, 62:66] = 243
+        frame = np.full((256, 256, 3), 245, np.uint8)
+        frame[128:, 128:] = target
+        result = observe(frame, target)
+        self.assertEqual(result.box, BoundingBox(128, 128, 128, 128))
+        self.assertEqual(result.score, 1.0)
+
+    def test_exact_copy_passes_maximum_threshold_and_serializes(self):
+        target = np.random.default_rng(23).integers(0, 256, (64, 64, 3), dtype=np.uint8)
+        result = observe(target.copy(), target, threshold=np.float32(1))
+        self.assertTrue(result.found)
+        self.assertEqual(json.loads(json.dumps(result.to_dict()))["threshold"], 1.0)
 
     def test_invalid_pixels_and_options_are_rejected(self):
         for target in (self.target[:, :, 0], self.target[:0], self.target.astype(float),
@@ -74,6 +96,18 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual(result.reason, "insufficient_features")
         noise = np.random.default_rng(4).integers(0, 256, self.frame.shape, dtype=np.uint8)
         self.assertFalse(observe(noise, self.target, method="orb", threshold=0).found)
+
+    def test_orb_rejects_scene_points_within_a_single_error_radius(self):
+        source = np.float32([
+            (20, 20), (80, 20), (140, 20), (140, 60),
+            (140, 100), (80, 100), (20, 100), (20, 60),
+        ])
+        # 即使全部点对支持同一个变换，也不能把几乎重合的画面点当成可靠证据。
+        collapsed = _fit_box(source, source * 0.02 + 40, (120, 160), (360, 640))
+        self.assertIsNone(collapsed.box)
+        self.assertEqual(collapsed.reason, "insufficient_coverage")
+        scaled = _fit_box(source, source * 0.5 + 40, (120, 160), (360, 640))
+        self.assertEqual(scaled.box, BoundingBox(40, 40, 80, 60))
 
 
 class CaptureTests(unittest.TestCase):
@@ -149,3 +183,11 @@ class VisionCommandTests(unittest.TestCase):
         self.image.write_bytes(b"")
         with self.assertRaises(ValueError):
             read_image(self.image)
+
+    def test_flat_template_rejected_before_screen_capture(self):
+        self.template.write_bytes(cv2.imencode(".png", np.zeros_like(self.frame))[1].tobytes())
+        with redirect_stderr(StringIO()):
+            self.assertEqual(main(["vision", "match", "--template", str(self.template), "--screen"]), 2)
+        self.capture.assert_not_called()
+        with self.assertRaises(ValueError):
+            observe(self.frame[:1, :1], np.zeros_like(self.frame))

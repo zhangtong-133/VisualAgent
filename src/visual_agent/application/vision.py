@@ -28,7 +28,7 @@ def configure_vision(parser: argparse.ArgumentParser) -> None:
 def run_vision(args: argparse.Namespace) -> dict:
     try:
         from visual_agent.capabilities.perception.demo import demo_images
-        from visual_agent.capabilities.perception.matching import observe
+        from visual_agent.capabilities.perception.matching import observe, validate_target
         from visual_agent.capabilities.perception.sources import capture_screen, read_image
     except ImportError as error:
         raise RuntimeError('请在项目根目录运行 python -m pip install -e ".[vision]" 安装视觉依赖') from error
@@ -39,6 +39,10 @@ def run_vision(args: argparse.Namespace) -> dict:
     else:
         target = read_image(args.template)
         name = args.template.name
-        frame = capture_screen() if args.screen else read_image(args.image)
+        if args.screen:
+            validate_target(target, args.method)
+            frame = capture_screen()
+        else:
+            frame = read_image(args.image)
     result = observe(frame, target, name=name, method=args.method, threshold=args.threshold)
     return result.to_dict()

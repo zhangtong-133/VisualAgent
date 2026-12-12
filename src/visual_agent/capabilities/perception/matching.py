@@ -13,6 +13,8 @@ from .sources import Image
 DEFAULT_THRESHOLDS = {"template": 0.85, "orb": 0.55}
 MIN_INLIERS = 8
 ORB_BORDER = 12
+REPROJECTION_TOLERANCE = 3.0
+MIN_TEMPLATE_COVERAGE = 0.04
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,15 +26,48 @@ class _Candidate:
     inliers: int | None = None
 
 
+def _validate_image(image: Image) -> None:
+    if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.size == 0:
+        raise ValueError("图像必须是非空的 uint8 数组")
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("图像必须采用 BGR 三通道格式")
+
+
+def _is_uniform(image: Image) -> bool:
+    return not np.any(image != image[0, 0])
+
+
+def validate_target(target: Image, method: Method) -> None:
+    """允许调用方在采集屏幕前检查目标图，校验规则与 observe 保持一致。"""
+    if method not in DEFAULT_THRESHOLDS:
+        raise ValueError("匹配方式必须是 template 或 orb")
+    _validate_image(target)
+    if method == "template" and _is_uniform(target):
+        raise ValueError("模板必须包含明暗或颜色变化，请保留图标边缘")
+
+
+def _correlation_scores(frame: Image, target: Image) -> np.ndarray:
+    mean, deviation = cv2.meanStdDev(target)
+    if deviation.max() < 1.0:
+        # 各通道的标准差都不足一个色阶时，先减去均值，避免亮底上的细微差值
+        # 在单精度相关运算中被舍入。OpenCV 要求两张输入图的数据类型一致。
+        target = target.astype(np.float32) - mean.ravel().astype(np.float32)
+        frame = frame.astype(np.float32)
+    return cv2.matchTemplate(frame, target, cv2.TM_CCOEFF_NORMED)
+
+
 def _template(frame: Image, target: Image) -> _Candidate:
     height, width = target.shape[:2]
     if height > frame.shape[0] or width > frame.shape[1]:
         return _Candidate(None, None, "template_too_large")
-    # 相关系数按通道去均值。纯色块方差为零，OpenCV 可能给所有位置满分。
-    if not np.any(target != target[0, 0]):
-        raise ValueError("模板必须包含明暗或颜色变化，请保留图标边缘")
-    scores = cv2.matchTemplate(frame, target, cv2.TM_CCOEFF_NORMED)
-    _, score, _, (x, y) = cv2.minMaxLoc(scores)
+    _, score, _, (x, y) = cv2.minMaxLoc(_correlation_scores(frame, target))
+    window = frame[y:y + height, x:x + width]
+    # 纯色窗口的相关系数无定义，不能让 OpenCV 的占位分数 0 通过零阈值。
+    if _is_uniform(window):
+        return _Candidate(None, None, "insufficient_contrast")
+    # 完全相同的像素也可能因浮点舍入得到略小于 1 的分数。
+    if np.array_equal(window, target):
+        score = 1.0
     return _Candidate(BoundingBox(x, y, width, height), score)
 
 
@@ -72,9 +107,9 @@ def _fit_box(
     target_shape: tuple[int, int], frame_shape: tuple[int, int],
 ) -> _Candidate:
     count = len(source)
-    # 屏幕平面目标只拟合平移、旋转和等比缩放，允许 3 像素的定位误差。
+    # 屏幕平面目标只拟合平移、旋转和等比缩放。
     transform, mask = cv2.estimateAffinePartial2D(
-        source, destination, method=cv2.RANSAC, ransacReprojThreshold=3.0,
+        source, destination, method=cv2.RANSAC, ransacReprojThreshold=REPROJECTION_TOLERANCE,
     )
     if transform is None or mask is None or not np.isfinite(transform).all():
         return _Candidate(None, None, "invalid_geometry", count, 0)
@@ -84,9 +119,11 @@ def _fit_box(
         return _Candidate(None, score, "insufficient_inliers", count, inliers)
 
     h, w = target_shape
-    # 避免只有局部一小块重复纹理支撑整个目标框。
-    hull = cv2.convexHull(source[mask.ravel() != 0])
-    if cv2.contourArea(hull) < 0.04 * w * h:
+    # 模板点要覆盖足够的纹理。画面点若都落在一个误差半径内，无法区分目标与单点。
+    accepted = mask.ravel() != 0
+    hull = cv2.convexHull(source[accepted])
+    _, radius = cv2.minEnclosingCircle(destination[accepted])
+    if cv2.contourArea(hull) < MIN_TEMPLATE_COVERAGE * w * h or radius <= REPROJECTION_TOLERANCE:
         return _Candidate(None, score, "insufficient_coverage", count, inliers)
 
     corners = np.float32([[[0, 0], [w, 0], [w, h], [0, h]]])
@@ -106,17 +143,13 @@ def observe(
 ) -> Observation:
     """输入两张 uint8 BGR 图像，按画面原始像素尺寸输出观察结果。"""
     observed_at = datetime.now(UTC)
-    if method not in DEFAULT_THRESHOLDS:
-        raise ValueError("匹配方式必须是 template 或 orb")
+    validate_target(target, method)
+    _validate_image(frame)
     if threshold is None:
         threshold = DEFAULT_THRESHOLDS[method]
+    threshold = float(threshold)
     if not isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("匹配阈值须在 0 到 1 之间")
-    for image in (frame, target):
-        if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.size == 0:
-            raise ValueError("图像必须是非空的 uint8 数组")
-        if image.ndim != 3 or image.shape[2] != 3:
-            raise ValueError("图像必须采用 BGR 三通道格式")
 
     try:
         candidate = _template(frame, target) if method == "template" else _orb(frame, target)
