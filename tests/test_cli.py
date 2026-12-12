@@ -56,6 +56,17 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(main(["vision", "demo"]), 1)
         self.assertIn(".[vision]", errors.getvalue())
 
+    def test_replay_requires_offline_input_and_loads_vision_only_on_execution(self):
+        self.assertIn("--manifest", self.invoke("plan", "replay", "--help").stdout)
+        for options in ((), ("--screen",), ("--demo", "--manifest", "data.json"), ("--demo", "--threshold", "nan")):
+            with self.subTest(options=options):
+                self.invoke("plan", "replay", *options, code=2)
+        errors = StringIO()
+        with patch.dict(sys.modules, {"visual_agent.application.replay.runner": None}), redirect_stderr(errors):
+            self.assertEqual(main(["--db", str(self.path), "plan", "replay", "--demo"]), 1)
+        self.assertIn(".[vision]", errors.getvalue())
+        self.assertFalse(self.path.exists())
+
     def test_plan_route_needs_no_database_or_vision_dependencies(self):
         path = self.path.with_suffix(".txt")
         path.write_text("..#..\n..#..\n.....\n", encoding="utf-8-sig")

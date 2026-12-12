@@ -8,7 +8,7 @@ Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用
 
 | 入口 | 执行过程 | 行为边界 |
 | --- | --- | --- |
-| `vision`、`plan` | CLI 直接调用所需的感知、定位或规划函数 | 只返回观察或路径，无需任务调度与数据库 |
+| `vision`、`plan` | CLI 直接调用感知、定位、规划或导航能力 | 返回观察、路径或离线提示报告，无需任务调度与数据库 |
 | `task create`、交互会话中的任务 | 应用服务创建步骤，Runtime 调度执行器，工作单元提交快照和事件 | `demo` 模拟结果，`navigate` 仅在内存栅格中验证和重规划 |
 
 [装配入口](../src/visual_agent/bootstrap.py)接收执行器与可选核实回调，组装存储、调度锁和 Runtime。Runtime 只依赖 Domain 和 Ports。具体图像算法、地图规则、输入设备和模板留在能力模块、适配器或应用中。
@@ -27,6 +27,7 @@ Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用
 | [Localization 定位](modules/localization.md) | 栅格地图、像素坐标转换与世界模型 |
 | [Planning 规划](modules/planning.md) | A* 搜索、路径代价与不可达原因 |
 | [Navigation 导航](modules/navigation.md) | 单步建议与移动反馈核实 |
+| [Replay 离线回放](modules/replay.md) | 本地样本清单、逐帧提示、评分与耗时 |
 
 ## 一步动作的事务边界
 

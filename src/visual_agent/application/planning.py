@@ -8,6 +8,7 @@ from visual_agent.capabilities.localization import GridMap, WorldModel, localize
 from visual_agent.capabilities.perception import VISION_INSTALL_HINT
 from visual_agent.capabilities.planning import plan_route
 
+from .replay import run_replay
 from .vision import add_image_source, add_matching_options, observe_files
 
 
@@ -25,6 +26,11 @@ def configure_plan(parser: argparse.ArgumentParser) -> None:
     vision.add_argument("--max-frame-age-ms", type=int, help="定位时允许的最大帧龄，单位为毫秒")
     add_image_source(vision)
     add_matching_options(vision)
+    replay = commands.add_parser("replay", allow_abbrev=False, help="逐帧回放本地画面并评估只读导航建议")
+    source = replay.add_mutually_exclusive_group(required=True)
+    source.add_argument("--demo", action="store_true", help="使用内置的合成样本")
+    source.add_argument("--manifest", type=Path, help="UTF-8 回放清单 JSON")
+    add_matching_options(replay)
 
 
 def _demo_world() -> WorldModel:
@@ -66,6 +72,8 @@ def _load_world(args: argparse.Namespace) -> WorldModel:
 
 
 def run_plan(args: argparse.Namespace) -> dict:
+    if args.command == "replay":
+        return run_replay(args)
     world = _load_world(args)
     route = plan_route(world)
     return {

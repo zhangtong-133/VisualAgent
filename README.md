@@ -45,6 +45,18 @@ $agent = '.\.venv\Scripts\visual-agent.exe'
 
 使用自己的地图和标记时，运行 `plan vision --map grid.txt --image map.png --start-template self.png --goal-template goal.png`。画面范围见[定位说明](docs/modules/localization.md)。命令只返回路径，不执行移动。
 
+## 离线回放
+
+安装视觉依赖后，用合成截图检查逐帧提示。遮挡、重复标记、过期和切图时应暂停提示，恢复后重新定位。全程不采集桌面、不移动角色、不创建任务。
+
+```powershell
+$replay = & $agent plan replay --demo | ConvertFrom-Json
+$replay.frames | Format-Table index, start, goal, next_cell, arrived, reason, verdict
+$replay.summary
+```
+
+用 `plan replay --manifest .\replay.json` 读取自己的截图。[清单格式、指标与性能对照](docs/modules/replay.md)
+
 ## 受控导航
 
 安装上方视觉依赖后，在内存地图中从 `(0, 0)` 前往 `(4, 0)`。第二步遇到隐藏障碍，位置不变。程序根据新画面验证结果、更新地图并绕行。
