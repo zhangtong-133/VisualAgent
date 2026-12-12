@@ -21,7 +21,7 @@
 - V1.4.4 已分离[导航决策](modules/navigation.md)和[受控环境](modules/adapters.md#受控导航)。[脚本环境测试](../tests/test_guidance.py)覆盖回执缺失、画面冲突、时钟回退与障碍更新。
 - V1.4.5 已支持[离线回放与性能对照](modules/replay.md)。[评分测试](../tests/test_replay.py)和[视觉回放测试](../tests/test_replay_vision.py)覆盖误引导、时序、切图、遮挡与恢复提示。
 
-下一步由应用独立提供真实样本和标定，按[首个应用的验收条件](assessment.md#首个应用如何验收)复测。根据数据选择后续能力。
+首个应用已完成[小地图定位与路线跟随的源码评估](roco-p0.md)。下一步由应用独立提供真实样本和标定，按[验收条件](assessment.md#首个应用如何验收)复测。
 
 ## 后续架构演进规划
 
