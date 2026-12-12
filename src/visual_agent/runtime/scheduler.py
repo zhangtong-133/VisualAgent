@@ -17,7 +17,7 @@ from visual_agent.ports.executors import (
 )
 from visual_agent.ports.logging import emit_log
 
-from .recovery import Recovery
+from .recovery import Recovery, RecoveryScope
 from .task_manager import Attempt, TaskManager
 
 type SessionFactory = Callable[[], AbstractContextManager[None]]
@@ -44,7 +44,7 @@ class Scheduler:
         self._stopping = False
         self._failure: Exception | None = None
 
-    def start(self) -> None:
+    def start(self, scope: RecoveryScope | None = None) -> None:
         with self._changed:
             if self._worker is not None:
                 self._check_running()
@@ -52,7 +52,7 @@ class Scheduler:
             # 扫描会把 RUNNING 判为中断，必须先取得独占权。启动失败时自动释放。
             with ExitStack() as startup:
                 startup.enter_context(self._claim_session())
-                self._queue = deque(self.recovery.scan())
+                self._queue = deque(self.recovery.scan(scope))
                 self._stopping = False
                 self._failure = None
                 worker = Thread(target=self._run, name="visual-agent-scheduler")

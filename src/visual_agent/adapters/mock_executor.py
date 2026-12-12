@@ -62,8 +62,10 @@ def _wait_for_outcome(
 
 
 class MockActionExecutor:
+    action_types = frozenset({"demo", "observe", "move", "verify"})
+
     def supports(self, action_type: str) -> bool:
-        return action_type in {"demo", "observe", "move", "verify"}
+        return action_type in self.action_types
 
     def execute(self, action: AgentAction, context: ExecutionContext) -> ActionResult:
         if not self.supports(action.action_type):

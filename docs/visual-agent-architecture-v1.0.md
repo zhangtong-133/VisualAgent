@@ -1,6 +1,6 @@
 # Visual Agent Runtime 架构总览
 
-Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用 Python 3.12+ 模块化单体、CLI 和 SQLite。当前覆盖 V1.0 至 V1.3，沿用最初的总览文件名。发布包版本见 [pyproject.toml](../pyproject.toml)。
+Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用 Python 3.12+ 模块化单体、CLI 和 SQLite。总览沿用最初文件名，阶段进度见[开发计划](development.md)，发布包版本见 [pyproject.toml](../pyproject.toml)。
 
 [运行示例](../README.md) · [开发计划与验收](development.md) · [扩展性评估](assessment.md)
 
@@ -17,7 +17,7 @@ Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用
 
 | 模块 | 职责 |
 | --- | --- |
-| [Application 应用层](modules/application.md) | CLI 命令、参数校验、应用服务与结果输出 |
+| [Application 应用层](modules/application.md) | CLI 命令、任务注册、运行条件、应用服务与结果输出 |
 | [Runtime 运行时](modules/runtime.md) | 任务调度、执行上下文、暂停、取消与启动恢复 |
 | [Domain 领域层](modules/domain.md) | Task、Action、Event 的关系、状态机与重试规则 |
 | [Ports 接口层](modules/ports.md) | 仓储、工作单元、执行器与运行时的接口契约 |

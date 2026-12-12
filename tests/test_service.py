@@ -26,6 +26,7 @@ class AgentServiceTests(unittest.TestCase):
     def test_last_refers_to_the_id_returned_for_duplicate_requests(self):
         original_id = uuid4()
         self.runtime.submit.return_value = original_id
+        self.runtime.get_task.return_value.task_type = "demo"
         interactive = AgentService(self.runtime, interactive=True)
         with self.assertRaises(ValueError):
             interactive.resolve_id("last")
@@ -50,25 +51,24 @@ class AgentServiceTests(unittest.TestCase):
         self.runtime.submit.assert_not_called()
 
     def test_missing_navigation_dependencies_do_not_dispatch_other_tasks(self):
-        with unittest.mock.patch("visual_agent.application.service.vision_available", return_value=False):
+        with unittest.mock.patch("visual_agent.application.tasks.vision_available", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "vision"):
                 self.service.create({}, None, 0, task_type="navigate")
         self.runtime.start.assert_not_called()
         self.runtime.submit.assert_not_called()
 
     def test_illegal_resume_does_not_start_other_tasks(self):
-        self.runtime.get_task.return_value.status = "SUCCEEDED"
+        self.runtime.task_snapshot.return_value = (Mock(task_type="demo", status="SUCCEEDED"), [])
         with self.assertRaises(InvalidTransition):
             self.service.control("resume", uuid4())
         self.runtime.start.assert_not_called()
         self.runtime.resume.assert_not_called()
 
     def test_missing_vision_does_not_consume_a_paused_navigation_attempt(self):
-        task = self.runtime.get_task.return_value
-        task.status, task.task_type = "PAUSED", "navigate"
+        self.runtime.task_snapshot.return_value = (Mock(task_type="navigate", status="PAUSED"), [])
         for interactive in (True, False):
             service = AgentService(self.runtime, interactive=interactive)
-            with unittest.mock.patch("visual_agent.application.service.vision_available", return_value=False):
+            with unittest.mock.patch("visual_agent.application.tasks.vision_available", return_value=False):
                 with self.assertRaisesRegex(RuntimeError, "vision"):
                     service.control("resume", uuid4())
         self.runtime.start.assert_not_called()

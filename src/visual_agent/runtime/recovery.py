@@ -1,5 +1,6 @@
 """启动时核实未完成任务。只有调度器可以发起新的动作尝试。"""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime
 from uuid import UUID
@@ -15,17 +16,30 @@ from visual_agent.ports.unit_of_work import UnitOfWork
 
 from .task_manager import TaskManager, resolve_action
 
+type RecoveryScope = Mapping[str, frozenset[str]]
+
 
 class Recovery:
     def __init__(self, manager: TaskManager, verifier: ActionVerifier | None):
         self.manager = manager
         self.verifier = verifier
 
-    def scan(self) -> list[UUID]:
+    def scan(self, scope: RecoveryScope | None = None) -> list[UUID]:
         """先持久化中断事实，再核实外部效果。扫描中途退出也不会重放未知动作。"""
         candidates = []
         with self.manager.work() as work:
             for task in work.tasks.list_recoverable():
+                if task.status == TaskState.PAUSED:
+                    continue
+                # 在写入中断事件之前判断整份计划，避免接手其他应用的任务或旧版动作。
+                # 直接使用 Runtime 时可省略范围，沿用原有的整库恢复约定。
+                if scope is not None:
+                    allowed = scope.get(task.task_type)
+                    if allowed is None:
+                        continue
+                    actions = work.actions.list_by_task(task.task_id)
+                    if any(action.action_type not in allowed for action in actions):
+                        continue
                 if task.status == TaskState.RUNNING:
                     task = transition_task(
                         task, TaskState.RECOVERING, self.manager.clock.now(),

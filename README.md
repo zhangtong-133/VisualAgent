@@ -15,7 +15,7 @@ py -3.12 -m venv .venv
 $agent = '.\.venv\Scripts\visual-agent.exe'
 ```
 
-基础安装即可[运行模拟任务](#运行模拟任务)和[规划栅格路径](#定位与路径规划)。任务默认保存在 `data/agent.db`。不同应用建议通过 `--db` 指定独立文件，避免启动时接手其他执行器的任务。
+基础安装即可[运行模拟任务](#运行模拟任务)和[规划栅格路径](#定位与路径规划)。任务默认保存在 `data/agent.db`。不同应用建议通过 `--db` 指定独立文件，详见[任务注册与调度范围](docs/modules/application.md#任务注册与调度范围)。
 
 ## 视觉感知
 
@@ -58,7 +58,7 @@ $nav.actions | ForEach-Object { $_.output } | Format-Table before, requested, af
 
 ## 运行模拟任务
 
-**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。同一数据库内相同 `--request-id` 返回原任务，改变目标时请使用新 ID。
+**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。同库同类型重复使用 `--request-id` 返回原任务，跨类型复用会报冲突。改变目标时请使用新 ID。
 
 ```powershell
 $task = & $agent task create --type demo --request-id demo-1 | ConvertFrom-Json

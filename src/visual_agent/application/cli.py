@@ -14,7 +14,6 @@ from io import TextIOWrapper
 from pathlib import Path
 from uuid import UUID
 
-from visual_agent.adapters.navigation import ControlledExecutor
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import JsonValue
 from visual_agent.domain.transitions import InvalidTransition
@@ -22,6 +21,7 @@ from visual_agent.infrastructure.session import SessionBusy, session_active
 
 from .planning import configure_plan, run_plan
 from .service import AgentService
+from .tasks import TaskRegistry, builtin_tasks
 from .vision import configure_vision, run_vision
 
 
@@ -32,7 +32,7 @@ def _goal(text: str) -> JsonValue:
         raise argparse.ArgumentTypeError("目标必须是有效的 JSON") from error
 
 
-def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
+def _parser(registry: TaskRegistry, *, interactive: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent" if interactive else "visual-agent",
         description="Visual Agent 模拟任务运行时、视觉感知与路径规划",
@@ -50,8 +50,8 @@ def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
     tasks = groups.add_parser("task", help="创建、查询和控制任务").add_subparsers(
         dest="command", required=True,
     )
-    create = tasks.add_parser("create", help="提交模拟任务或受控栅格导航任务")
-    create.add_argument("--type", choices=["demo", "navigate"], default="demo")
+    create = tasks.add_parser("create", help="提交已注册的任务")
+    create.add_argument("--type", choices=registry.names, default=registry.names[0])
     create.add_argument("--goal", type=_goal, default="{}", help="JSON 目标对象")
     create.add_argument("--request-id", help="幂等请求标识，默认生成 UUID")
     create.add_argument("--delay-ms", type=int, default=0, help="每次动作尝试的模拟耗时")
@@ -132,9 +132,9 @@ _COMMAND_ERRORS = (KeyError, ValueError, RuntimeError, OSError, sqlite3.Error)
 
 
 def _session(service: AgentService) -> None:
-    parser = _parser(interactive=True)
+    parser = _parser(service.registry, interactive=True)
     terminal = sys.stdin.isatty()
-    service.runtime.start()
+    service.start()
     _print(service.runtime_status(True))
     if terminal:
         print("输入 task -h 查看命令，last 表示最近提交的任务，exit 退出。", file=sys.stderr)
@@ -159,13 +159,14 @@ def _session(service: AgentService) -> None:
             _error(error)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, registry: TaskRegistry | None = None) -> int:
     # Windows 下重定向会回退到系统代码页。统一管道编码，同时尊重用户显式配置。
     if os.name == "nt" and not os.environ.get("PYTHONIOENCODING"):
         for stream in (sys.stdin, sys.stdout, sys.stderr):
             if isinstance(stream, TextIOWrapper) and not stream.isatty():
                 stream.reconfigure(encoding="utf-8", errors=stream.errors)
-    parser = _parser()
+    registry = registry if registry is not None else builtin_tasks()
+    parser = _parser(registry)
     arguments = sys.argv[1:] if argv is None else argv
     if not arguments:
         parser.print_help()
@@ -177,11 +178,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(args, "standalone"):
             _print(args.standalone(args))
             return 0
-        executor = ControlledExecutor()
         runtime = build_runtime(
-            executor, args.db, log_stream=sys.stderr if args.log else None, verifier=executor.verify,
+            registry, args.db, log_stream=sys.stderr if args.log else None, verifier=registry.verify,
         )
-        service = AgentService(runtime, interactive=interactive)
+        service = AgentService(runtime, interactive=interactive, registry=registry)
         try:
             if interactive:
                 _session(service)

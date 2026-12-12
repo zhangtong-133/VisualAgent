@@ -9,7 +9,7 @@ from visual_agent.domain.models import AgentAction, AgentEvent, AgentTask
 from visual_agent.ports.executors import ActionExecutor, ActionSpec, ActionVerifier
 from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
 
-from .recovery import Recovery
+from .recovery import Recovery, RecoveryScope
 from .scheduler import Scheduler, SessionFactory
 from .task_manager import TaskManager, require_task
 
@@ -34,8 +34,9 @@ class AgentRuntime:
             logger=logger, claim_session=claim_session,
         )
 
-    def start(self) -> None:
-        self._scheduler.start()
+    def start(self, *, recovery_scope: RecoveryScope | None = None) -> None:
+        """首次启动可限定接手的任务类型和动作类型，已启动的会话不重复扫描。"""
+        self._scheduler.start(recovery_scope)
 
     def shutdown(self, *, wait_for_boundary: bool = False) -> None:
         self._scheduler.shutdown(wait_for_boundary=wait_for_boundary)
@@ -46,6 +47,10 @@ class AgentRuntime:
     def get_task(self, task_id: UUID) -> AgentTask | None:
         with self._work() as work:
             return work.tasks.get(task_id)
+
+    def get_task_by_request_id(self, request_id: str) -> AgentTask | None:
+        with self._work() as work:
+            return work.tasks.get_by_request_id(request_id)
 
     def task_snapshot(self, task_id: UUID) -> tuple[AgentTask, list[AgentAction]]:
         """在同一事务读取任务和动作，避免查询跨越一次状态转换。"""
