@@ -42,12 +42,12 @@ class Recovery:
                 ready.append(task.task_id)
         return ready
 
-    def _verify(self, action: AgentAction, context: ExecutionContext) -> ActionResult:
+    def _verify(self, action: AgentAction, context: ExecutionContext, *, last: bool) -> ActionResult:
         if self.verifier is None:
             return ActionResult(Outcome.UNKNOWN, error_code="NO_VERIFIER")
         try:
             # 回调在事务外读取外部回执。隔离可变输入，保留原始快照供写回前比对。
-            return checked_result(self.verifier(deepcopy(action), context))
+            return checked_result(self.verifier(deepcopy(action), context), last=last)
         except Exception as error:
             return ActionResult.from_exception("VERIFIER_ERROR", error)
 
@@ -75,14 +75,15 @@ class Recovery:
                 return True
 
         context = ExecutionContext(task.task_id, current.action_id)
-        result = self._verify(current, context)
+        last = current == actions[-1]
+        result = self._verify(current, context, last=last)
         with self.manager.work() as work:
             # 核实可能耗时。取消、版本或尝试次数变化后，旧回执不能覆盖新状态。
             if work.tasks.get(task.task_id) != task or work.actions.list_by_task(task.task_id) != actions:
                 return False
             now = self.manager.clock.now()
             action = resolve_action(current, result, now, retry_policy=context.retry_policy)
-            ready = self._apply(work, task, action, result, now, last=current == actions[-1])
+            ready = self._apply(work, task, action, result, now, last=last and result.next_action is None)
             work.commit()
             return ready
 
@@ -115,6 +116,8 @@ class Recovery:
         if action.status == ActionState.RUNNING:
             return False
         work.actions.update(action)
+        if result.next_action is not None:
+            self.manager.add_step(work, task.task_id, action.sequence + 1, result.next_action, now)
         if action.status == ActionState.FAILED:
             work.tasks.update(transition_task(
                 task, TaskState.FAILED, now,

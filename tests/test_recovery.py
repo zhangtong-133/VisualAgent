@@ -159,6 +159,16 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(restarted.list_events(task_id), events)
         self.executor.execute.assert_called_once()
 
+    def test_verified_success_with_next_action_continues_instead_of_finishing(self):
+        task_id = self.unknown()
+        result = ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("verify"))
+        runtime = self.start(lambda action, context: result)
+        task, actions = runtime.task_snapshot(task_id)
+        self.assertEqual(task.status, TaskState.SUCCEEDED)
+        self.assertEqual([a.action_type for a in actions], ["move", "verify"])
+        self.assertEqual([a.attempt for a in actions], [1, 1])
+        self.assertEqual(self.decisions(runtime, task_id)[0]["decision"], "CONTINUE")
+
     def test_confirmed_retryable_failure_reuses_action_and_budget(self):
         task_id = self.unknown()
         original, old_context = self.executor.execute.call_args.args

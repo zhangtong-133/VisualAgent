@@ -62,6 +62,8 @@ class ActionExecutor(Protocol):
 
 步骤的最大尝试次数必须是正整数。执行器的输出须能序列化为 UTF-8 JSON，错误码和错误信息须为字符串或空值。若结果格式无效，Runtime 保留运行中的动作，将任务转入 `RECOVERING`，记录 `INVALID_RESULT`，继续调度其他任务。
 
+当前计划的最后一步成功后，执行器或核实回调可以通过 `ActionResult.next_action` 提供一个 `ActionSpec`。执行器负责限制规划步数，Runtime 负责分配序号和 ID，并将新步骤与当前结果原子提交。暂停时保留新步骤，取消时不再追加。
+
 `build_runtime(..., verifier=verify)` 可注入同步回调 `verify(action, context) -> ActionResult`。回调只按 `(action_id, attempt)` 查询外部回执，禁止执行动作。没有可靠回执时返回 `UNKNOWN`，详见[恢复策略](runtime.md#恢复策略)。
 
 ## AgentRuntime

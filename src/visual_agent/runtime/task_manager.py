@@ -62,7 +62,7 @@ class Attempt:
                 self.task, TaskState.FAILED, now,
                 error_code=result.error_code, error_message=result.error_message,
             )
-        elif action.status == ActionState.SUCCEEDED and not self.remaining:
+        elif action.status == ActionState.SUCCEEDED and not self.remaining and result.next_action is None:
             task = transition_task(self.task, TaskState.SUCCEEDED, now)
         elif self.context.pause_signal.is_set():
             task = transition_task(self.task, TaskState.PAUSED, now)
@@ -88,6 +88,16 @@ class TaskManager:
         with self.work() as work:
             return require_task(work, task_id).status
 
+    def add_step(
+        self, work: UnitOfWork, task_id: UUID, sequence: int, step: ActionSpec, now: datetime,
+    ) -> AgentAction:
+        action = AgentAction(
+            task_id=task_id, action_id=self.ids.new_id(), action_type=step.action_type,
+            input=step.input, sequence=sequence, max_attempts=step.max_attempts, created_at=now,
+        )
+        work.actions.create(action)
+        return action
+
     def submit(self, task: AgentTask, steps: Sequence[ActionSpec] | None) -> tuple[UUID, bool]:
         """返回任务 ID 和是否需要入队。重复请求不再生成动作或生命周期事件。"""
         with self.work() as work:
@@ -101,16 +111,7 @@ class TaskManager:
             work.tasks.create(task)
             now = self.clock.now()
             for sequence, step in enumerate(steps, start=1):
-                action = AgentAction(
-                    task_id=task.task_id,
-                    action_id=self.ids.new_id(),
-                    action_type=step.action_type,
-                    input=step.input,
-                    sequence=sequence,
-                    max_attempts=step.max_attempts,
-                    created_at=now,
-                )
-                work.actions.create(action)
+                self.add_step(work, task.task_id, sequence, step, now)
             work.tasks.update(transition_task(task, TaskState.QUEUED, now))
             work.commit()
             return task.task_id, True
@@ -169,17 +170,24 @@ class TaskManager:
 
     def finish(self, attempt: Attempt, result: ActionResult) -> Attempt | None:
         """先提交本次结果，再单独保存下一步的执行意图。"""
-        action, task = attempt.resolve(result, self.clock.now())
+        now = self.clock.now()
+        action, task = attempt.resolve(result, now)
+        continuation = None
         with self.work() as work:
             # 结果未知时动作仍为 RUNNING，只保存任务的恢复状态。
             if action.status != ActionState.RUNNING:
                 work.actions.update(action)
+            # 不能让重启扫描看到已成功的末步却找不到仍需执行的后续动作。
+            if result.next_action is not None and task.status != TaskState.CANCELLED:
+                continuation = self.add_step(work, task.task_id, action.sequence + 1, result.next_action, now)
             if task.status != TaskState.RUNNING:
                 work.tasks.update(task)
             work.commit()
 
         if task.status != TaskState.RUNNING:
             return None
+        if continuation is not None:
+            attempt.remaining.append(continuation)
         if action.status == ActionState.RETRY_PENDING:
             attempt.remaining.appendleft(action)
         with self.work() as work:

@@ -56,6 +56,7 @@ class ActionResult:
     error_code: str | None = None
     error_message: str | None = None
     retryable: bool = False
+    next_action: ActionSpec | None = None
 
     @classmethod
     def from_exception(cls, code: str, error: Exception) -> Self:
@@ -75,8 +76,19 @@ class ActionResult:
         for message in (self.error_code, self.error_message):
             if message is not None and not isinstance(message, str):
                 raise TypeError("Error details must be strings")
+        step = self.next_action
+        if step is not None:
+            if self.outcome != Outcome.SUCCEEDED or not isinstance(step, ActionSpec):
+                raise ValueError("Only a successful action can propose a next step")
+            # 后续动作可能从内存直接派发，也可能重启后从数据库读取。
+            # 拒绝 JSON 往返会改变的元组、非字符串键和超出持久化范围的计数。
+            if step.max_attempts > 2**63 - 1:
+                raise ValueError("Next action attempt budget exceeds storage range")
+            encoded = json.dumps(step.input, allow_nan=False, ensure_ascii=False).encode("utf-8")
+            if not isinstance(step.input, dict) or json.loads(encoded) != step.input:
+                raise TypeError("Next action input must be a JSON object")
         # Python 的浮点数允许 NaN 和无穷值，标准 JSON 无法表示它们。
-        fields = (self.output, self.error_code, self.error_message)
+        fields = (self.output, self.error_code, self.error_message, step.action_type if step else None)
         json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
@@ -84,12 +96,14 @@ class ActionResult:
 type ActionVerifier = Callable[[AgentAction, ExecutionContext], ActionResult]
 
 
-def checked_result(result: object) -> ActionResult:
+def checked_result(result: object, *, last: bool = True) -> ActionResult:
     """执行和核实共用相同的返回值约束，格式错误时不能推断动作是否生效。"""
     try:
         if not isinstance(result, ActionResult):
             raise TypeError("Expected an ActionResult")
         result.validate()
+        if result.next_action is not None and not last:
+            raise ValueError("Cannot extend a plan with pending steps")
     except (TypeError, ValueError, RecursionError) as error:
         return ActionResult.from_exception("INVALID_RESULT", error)
     return result

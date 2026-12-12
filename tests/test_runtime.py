@@ -83,6 +83,33 @@ class RuntimeTests(unittest.TestCase):
     def event_types(self, task_id):
         return [e.event_type for e in self.runtime.list_events(task_id)]
 
+    def test_continuation_must_not_overwrite_a_pending_step(self):
+        self.executor.result = ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("unexpected"))
+        task_id = self.submit_blocked()
+        self.executor.release.set()
+        self.runtime.wait_until_idle(5)
+        task, actions = self.runtime.task_snapshot(task_id)
+        self.assertEqual((task.status, task.error_code), ("RECOVERING", "INVALID_RESULT"))
+        self.assertEqual([a.action_type for a in actions], ["observe", "move"])
+        self.assertEqual([a.attempt for a in actions], [1, 0])
+
+    def test_invalid_continuation_does_not_break_worker(self):
+        self.executor.release.set()
+        for i, result in enumerate((
+            ActionResult(Outcome.FAILED, next_action=ActionSpec("bad")),
+            ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("bad", {"x": float("nan")})),
+            ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("bad", {"point": (1, 2)})),
+            ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("bad", max_attempts=2**63)),
+        )):
+            self.executor.result = result
+            task_id = self.runtime.submit(new_task(str(i)))
+            self.runtime.wait_until_idle(5)
+            self.assertEqual(self.runtime.get_task(task_id).error_code, "INVALID_RESULT")
+        self.executor.result = ActionResult(Outcome.SUCCEEDED)
+        task_id = self.runtime.submit(new_task("ok"))
+        self.runtime.wait_until_idle(5)
+        self.assertEqual(self.runtime.get_task(task_id).status, TaskState.SUCCEEDED)
+
     def test_two_tasks_execute_serially_and_intent_is_visible_before_return(self):
         self.runtime.start()
         first = self.submit_blocked()

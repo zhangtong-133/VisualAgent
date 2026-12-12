@@ -198,7 +198,7 @@ class Scheduler:
             # 异常可能发生在外部动作已经生效之后，不能自动当成可重试的失败。
             return ActionResult.from_exception("EXECUTOR_ERROR", error)
 
-        return checked_result(result)
+        return checked_result(result, last=not attempt.remaining)
 
     def _run(self) -> None:
         task_id = None
