@@ -17,7 +17,9 @@ if not find_spec("cv2") or not find_spec("numpy"):
 import cv2
 import numpy as np
 
-from visual_agent.capabilities.perception.demo import navigation_images
+from visual_agent.capabilities.localization import GridMap, localize
+from visual_agent.capabilities.perception.demo import demo_images, navigation_images
+from visual_agent.capabilities.perception.matching import observe
 
 
 class VisualPlanningTests(unittest.TestCase):
@@ -64,6 +66,36 @@ class VisualPlanningTests(unittest.TestCase):
         result = self.query(*self.args, "--screen")
         self.assertEqual(result["reason"], "goal_not_found")
         self.assertEqual((result["goal"], result["cost"], result["path"]), (None, None, []))
+
+    def test_two_templates_matching_one_marker_do_not_mean_arrival(self):
+        # 终点模板和起点图案只有轻微色差，画面中只有起点。
+        similar = self.frame[8:32, 8:32].copy()
+        similar[12, 12] += 1
+        self.goal.write_bytes(cv2.imencode(".png", similar)[1].tobytes())
+        self.frame[:40, -40:] = 240
+        result = self.query(*self.args, "--screen")
+        self.assertEqual(result["reason"], "ambiguous_markers")
+        self.assertEqual((result["found"], result["cost"], result["path"]), (False, None, []))
+
+    def test_duplicate_markers_in_map_do_not_select_an_arbitrary_start(self):
+        self.frame[:40, 120:160] = self.frame[:40, :40]
+        result = self.query(*self.args, "--screen")
+        self.assertEqual(result["reason"], "ambiguous_markers")
+        self.assertIsNone(result["start"])
+        self.assertEqual(result["goal"], [4, 0])
+        self.assertFalse(result["found"])
+
+    def test_partial_orb_marker_uses_original_center_or_reports_missing(self):
+        grid = GridMap(("." * 10,) * 6)
+        _, target = demo_images()
+        # 每列 40 像素。模板中心原本在 x=80，左侧截去 60 像素后中心在第 0 列。
+        for clipped, expected in ((60, (0, 2)), (90, None)):
+            frame = np.full((240, 400, 3), 230, np.uint8)
+            frame[40:160, :160 - clipped] = target[:, clipped:]
+            start = observe(frame, target, method="orb")
+            self.assertTrue(start.found)
+            goal = observe(frame, self.frame[8:32, -32:-8])
+            self.assertEqual(localize(grid, start, goal).start, expected)
 
     def test_invalid_region_or_goal_is_rejected_before_capture(self):
         args = ["plan", *self.args, "--screen"]

@@ -15,6 +15,7 @@ MIN_INLIERS = 8
 ORB_BORDER = 12
 REPROJECTION_TOLERANCE = 3.0
 MIN_TEMPLATE_COVERAGE = 0.04
+TEMPLATE_TIE_TOLERANCE = 1e-5
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,7 @@ class _Candidate:
     reason: str | None = None
     matches: int | None = None
     inliers: int | None = None
+    projected_center: tuple[float, float] | None = None
 
 
 def _validate_image(image: Image) -> None:
@@ -56,11 +58,20 @@ def _correlation_scores(frame: Image, target: Image) -> np.ndarray:
     return cv2.matchTemplate(frame, target, cv2.TM_CCOEFF_NORMED)
 
 
-def _template(frame: Image, target: Image) -> _Candidate:
+def _has_tied_match(scores: np.ndarray, box: BoundingBox, score: float) -> bool:
+    # 相邻窗口可能来自同一个图标。原地排除与最佳框相交的窗口，再比较独立峰值。
+    left = max(0, box.x - box.width + 1)
+    top = max(0, box.y - box.height + 1)
+    scores[top:box.y + box.height, left:box.x + box.width] = -np.inf
+    return float(scores.max()) >= score - TEMPLATE_TIE_TOLERANCE
+
+
+def _template(frame: Image, target: Image, *, unique_threshold: float | None) -> _Candidate:
     height, width = target.shape[:2]
     if height > frame.shape[0] or width > frame.shape[1]:
         return _Candidate(None, None, "template_too_large")
-    _, score, _, (x, y) = cv2.minMaxLoc(_correlation_scores(frame, target))
+    scores = _correlation_scores(frame, target)
+    _, score, _, (x, y) = cv2.minMaxLoc(scores)
     window = frame[y:y + height, x:x + width]
     # 纯色窗口的相关系数无定义，不能让 OpenCV 的占位分数 0 通过零阈值。
     if _is_uniform(window):
@@ -68,7 +79,11 @@ def _template(frame: Image, target: Image) -> _Candidate:
     # 完全相同的像素也可能因浮点舍入得到略小于 1 的分数。
     if np.array_equal(window, target):
         score = 1.0
-    return _Candidate(BoundingBox(x, y, width, height), score)
+    box = BoundingBox(x, y, width, height)
+    if unique_threshold is not None and score >= unique_threshold:
+        if _has_tied_match(scores, box, score):
+            return _Candidate(None, score, "ambiguous_match")
+    return _Candidate(box, score)
 
 
 def _distinct_pairs(descriptors: np.ndarray, candidates: np.ndarray) -> list[cv2.DMatch]:
@@ -134,14 +149,20 @@ def _fit_box(
     end_x, end_y = min(frame_shape[1], ceil(right)), min(frame_shape[0], ceil(bottom))
     if end_x <= x or end_y <= y:
         return _Candidate(None, score, "invalid_geometry", count, inliers)
-    return _Candidate(BoundingBox(x, y, end_x - x, end_y - y), score, matches=count, inliers=inliers)
+    # 先用完整投影求中心，避免边界裁剪把中心推向地图内部。
+    center = (float(left + right) / 2, float(top + bottom) / 2)
+    return _Candidate(
+        BoundingBox(x, y, end_x - x, end_y - y), score,
+        matches=count, inliers=inliers, projected_center=center,
+    )
 
 
 def observe(
     frame: Image, target: Image, *, name: str = "target",
     method: Method = "template", threshold: float | None = None,
+    reject_template_ties: bool = False,
 ) -> Observation:
-    """输入两张 uint8 BGR 图像，按画面原始像素尺寸输出观察结果。"""
+    """按画面原始像素尺寸返回结果。定位时可拒绝多个分数并列的独立模板匹配。"""
     observed_at = datetime.now(UTC)
     validate_target(target, method)
     _validate_image(frame)
@@ -152,7 +173,11 @@ def observe(
         raise ValueError("匹配阈值须在 0 到 1 之间")
 
     try:
-        candidate = _template(frame, target) if method == "template" else _orb(frame, target)
+        if method == "template":
+            unique_threshold = threshold if reject_template_ties else None
+            candidate = _template(frame, target, unique_threshold=unique_threshold)
+        else:
+            candidate = _orb(frame, target)
     except cv2.error as error:
         raise RuntimeError(f"OpenCV 匹配失败，{error}") from error
     box, reason = candidate.box, candidate.reason
@@ -162,4 +187,5 @@ def observe(
         observed_at=observed_at, target=name, frame_size=(frame.shape[1], frame.shape[0]),
         method=method, threshold=threshold, score=candidate.score, box=box, reason=reason,
         matches=candidate.matches, inliers=candidate.inliers,
+        projected_center=candidate.projected_center if box is not None else None,
     )

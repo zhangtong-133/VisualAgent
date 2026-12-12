@@ -52,7 +52,9 @@ def _load_world(args: argparse.Namespace) -> WorldModel:
         if x < 0 or y < 0 or width < grid.width or height < grid.height:
             raise ValueError("地图区域起点不能为负，每个格子至少需要一个像素")
         region = (x, y, width, height)
-    start, goal = observe_files(args, args.start_template, args.goal_template, region=region)
+    start, goal = observe_files(
+        args, args.start_template, args.goal_template, region=region, reject_template_ties=True,
+    )
     return localize(grid, start, goal)
 
 

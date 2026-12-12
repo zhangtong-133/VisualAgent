@@ -39,6 +39,7 @@ def add_matching_options(parser: argparse.ArgumentParser) -> None:
 
 def observe_files(
     args: argparse.Namespace, *templates: Path, region: tuple[int, int, int, int] | None = None,
+    reject_template_ties: bool = False,
 ) -> list[Observation]:
     """先校验所有模板，再读取一次画面，确保多个位置来自同一帧。"""
     try:
@@ -57,7 +58,10 @@ def observe_files(
             raise ValueError("地图区域超出画面范围")
         frame = frame[y:y + height, x:x + width]
     return [
-        observe(frame, target, name=name, method=args.method, threshold=args.threshold)
+        observe(
+            frame, target, name=name, method=args.method, threshold=args.threshold,
+            reject_template_ties=reject_template_ties,
+        )
         for name, target in targets
     ]
 

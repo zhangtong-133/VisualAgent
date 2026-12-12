@@ -29,6 +29,8 @@ class Observation:
     reason: str | None = None
     matches: int | None = None
     inliers: int | None = None
+    # ORB 投影中心可能位于画面外。box 始终只描述可见部分。
+    projected_center: tuple[float, float] | None = None
 
     @property
     def found(self) -> bool:

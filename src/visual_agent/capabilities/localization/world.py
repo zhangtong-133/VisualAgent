@@ -46,6 +46,7 @@ class WorldModel:
     grid: GridMap
     start: Cell | None
     goal: Cell | None
+    ambiguous_markers: bool = False
 
     def __post_init__(self) -> None:
         for cell in (self.start, self.goal):

@@ -64,6 +64,8 @@ def _search(grid: GridMap, start: Cell, goal: Cell) -> Route:
 def plan_route(world: WorldModel) -> Route:
     """位置无效时保留具体原因，避免把定位失败误报为道路不连通。"""
     grid = world.grid
+    if world.ambiguous_markers:
+        return Route(reason="ambiguous_markers")
     if world.start is None:
         return Route(reason="start_not_found")
     if world.goal is None:

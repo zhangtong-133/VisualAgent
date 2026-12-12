@@ -32,6 +32,11 @@ class LocalizationTests(unittest.TestCase):
         self.assertIsNone(world.start)
         self.assertEqual(plan_route(world).reason, "start_not_found")
 
+    def test_distinct_markers_in_one_cell_still_mean_arrival(self):
+        goal = replace(self.start, target="goal", box=BoundingBox(2, 1, 1, 1))
+        route = plan_route(localize(self.grid, self.start, goal))
+        self.assertEqual((route.path, route.cost, route.reason), (((0, 0),), 0, None))
+
     def test_reject_inconsistent_geometry(self):
         for other in (
             replace(self.start, frame_size=(20, 8)),

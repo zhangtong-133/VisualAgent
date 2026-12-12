@@ -13,10 +13,12 @@ def _locate(grid: GridMap, observation: Observation) -> Cell | None:
     if not (0 <= box.x < box.x + box.width <= width and 0 <= box.y < box.y + box.height <= height):
         raise ValueError("识别框必须完整位于地图画面内")
 
-    # 用两倍中心坐标参与整除，保留奇数宽高产生的半像素，避免提前取整跨格。
-    x = (2 * box.x + box.width) * grid.width // (2 * width)
-    y = (2 * box.y + box.height) * grid.height // (2 * height)
-    return x, y
+    # 优先用完整投影的中心。框被裁剪后，可见区域的中心可能已落入相邻格。
+    cx, cy = observation.projected_center or (box.x + box.width / 2, box.y + box.height / 2)
+    if not (0 <= cx < width and 0 <= cy < height):
+        return None
+    # 保留半像素精度，直到换算到栅格后再取整。
+    return int(cx * grid.width / width), int(cy * grid.height / height)
 
 
 def localize(grid: GridMap, start: Observation, goal: Observation) -> WorldModel:
@@ -26,4 +28,10 @@ def localize(grid: GridMap, start: Observation, goal: Observation) -> WorldModel
     width, height = start.frame_size
     if width < grid.width or height < grid.height:
         raise ValueError("地图画面的每个格子至少需要一个像素")
-    return WorldModel(grid, _locate(grid, start), _locate(grid, goal))
+    origin = _locate(grid, start)
+    destination = _locate(grid, goal)
+    # 两个模板可能都命中同一个图标。只有独立的定位证据才能确认已到达。
+    if start.box is not None and start.box == goal.box:
+        return WorldModel(grid, None, None, ambiguous_markers=True)
+    ambiguous = "ambiguous_match" in (start.reason, goal.reason)
+    return WorldModel(grid, origin, destination, ambiguous_markers=ambiguous)

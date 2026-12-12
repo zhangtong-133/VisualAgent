@@ -48,6 +48,14 @@ class MatchingTests(unittest.TestCase):
         self.assertIsNone(result.score)
         self.assertEqual(result.reason, "insufficient_contrast")
 
+    def test_template_ties_are_rejected_only_when_requested(self):
+        pair = np.hstack((self.target, self.target))
+        self.assertTrue(observe(pair, self.target).found)
+        tied = observe(pair, self.target, reject_template_ties=True)
+        self.assertEqual((tied.reason, tied.box), ("ambiguous_match", None))
+        single = observe(self.target, self.target, reject_template_ties=True)
+        self.assertTrue(single.found)
+
     def test_faint_mark_is_located_on_a_bright_background(self):
         # 亮底上只有 4×4 的区域相差两个灰度级，直接计算相关系数可能丢失差值。
         target = np.full((128, 128, 3), 245, np.uint8)
