@@ -93,6 +93,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([a.action_type for a in actions], ["observe", "move"])
         self.assertEqual([a.attempt for a in actions], [1, 0])
 
+    def test_reusing_executor_buffer_does_not_mutate_the_running_snapshot(self):
+        buffer = {"position": [1, 0]}
+
+        def execute(action, context):
+            if action.sequence == 1:
+                return ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("move", buffer))
+            # 执行器可以复用上次返回的工作缓冲区，已提交的动作输入必须保持原值。
+            buffer["position"][0] = 2
+            return ActionResult(Outcome.SUCCEEDED, output=buffer)
+
+        with patch.object(self.executor, "execute", side_effect=execute):
+            task_id = self.runtime.submit(new_task("reuse"))
+            self.runtime.wait_until_idle(5)
+        task, (_, move) = self.runtime.task_snapshot(task_id)
+        self.assertEqual(task.status, TaskState.SUCCEEDED)
+        self.assertEqual(move.input["position"], [1, 0])
+        self.assertEqual(move.output["position"], [2, 0])
+
     def test_invalid_continuation_does_not_break_worker(self):
         self.executor.release.set()
         for i, result in enumerate((
@@ -237,6 +255,21 @@ class RuntimeTests(unittest.TestCase):
         )
         self.assertEqual(self.event_types(task_id)[-2:], ["ActionSucceeded", "TaskCancelled"])
         self.assertEqual(self.executor.calls, [(task_id, 1)])
+
+    def test_cancel_discards_proposed_next_step_but_keeps_confirmed_result(self):
+        self.executor.interruptible = False
+        self.executor.result = ActionResult(
+            Outcome.SUCCEEDED, output={"position": [1, 0]}, next_action=ActionSpec("move"),
+        )
+        task_id = self.runtime.submit(new_task("cancel-next"))
+        self.assertTrue(self.executor.started.wait(3))
+        self.control_during_execution(
+            lambda: self.runtime.cancel(task_id), self.executor.context.cancellation_signal,
+        )
+        task, (action,) = self.runtime.task_snapshot(task_id)
+        self.assertEqual((task.status, action.status), ("CANCELLED", "SUCCEEDED"))
+        self.assertEqual(action.output["position"], [1, 0])
+        self.assertEqual(self.event_types(task_id).count("ActionCreated"), 1)
 
     def test_uncertain_result_takes_priority_over_cancel(self):
         self.executor.interruptible = False

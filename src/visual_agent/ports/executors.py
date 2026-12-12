@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from threading import Event
@@ -71,6 +71,10 @@ class ActionResult:
 
     def validate(self) -> None:
         """在执行器边界检查返回值，避免非法输出进入结果事务。"""
+        self.validated_snapshot()
+
+    def validated_snapshot(self) -> Self:
+        """保留校验通过的 JSON 副本，执行器后续复用缓冲区不会影响调度。"""
         if not isinstance(self.outcome, Outcome) or not isinstance(self.retryable, bool):
             raise TypeError("Invalid outcome or retry flag")
         for message in (self.error_code, self.error_message):
@@ -84,12 +88,20 @@ class ActionResult:
             # 拒绝 JSON 往返会改变的元组、非字符串键和超出持久化范围的计数。
             if step.max_attempts > 2**63 - 1:
                 raise ValueError("Next action attempt budget exceeds storage range")
-            encoded = json.dumps(step.input, allow_nan=False, ensure_ascii=False).encode("utf-8")
-            if not isinstance(step.input, dict) or json.loads(encoded) != step.input:
+            if not isinstance(step.input, dict):
                 raise TypeError("Next action input must be a JSON object")
         # Python 的浮点数允许 NaN 和无穷值，标准 JSON 无法表示它们。
-        fields = (self.output, self.error_code, self.error_message, step.action_type if step else None)
-        json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        fields = (
+            self.output, step.input if step else None,
+            self.error_code, self.error_message, step.action_type if step else None,
+        )
+        encoded = json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        output, inputs, *_ = json.loads(encoded)
+        if step is not None:
+            if inputs != step.input:
+                raise TypeError("Next action input must survive a JSON round trip")
+            step = replace(step, input=inputs)
+        return replace(self, output=output, next_action=step)
 
 
 # 核实回调只查询指定动作此次尝试的外部回执，不具备重新执行的职责。
@@ -101,12 +113,11 @@ def checked_result(result: object, *, last: bool = True) -> ActionResult:
     try:
         if not isinstance(result, ActionResult):
             raise TypeError("Expected an ActionResult")
-        result.validate()
         if result.next_action is not None and not last:
             raise ValueError("Cannot extend a plan with pending steps")
+        return result.validated_snapshot()
     except (TypeError, ValueError, RecursionError) as error:
         return ActionResult.from_exception("INVALID_RESULT", error)
-    return result
 
 
 class ActionExecutor(Protocol):

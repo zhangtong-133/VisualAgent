@@ -169,6 +169,25 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual([a.attempt for a in actions], [1, 1])
         self.assertEqual(self.decisions(runtime, task_id)[0]["decision"], "CONTINUE")
 
+    def test_continuation_insert_failure_rolls_back_verified_success(self):
+        task_id = self.unknown()
+        receipt = ActionResult(Outcome.SUCCEEDED, next_action=ActionSpec("verify"))
+        runtime = build_runtime(self.executor, self.path, verifier=lambda *_: receipt)
+        self.addCleanup(runtime.shutdown)
+        before = runtime.task_snapshot(task_id)
+        events = runtime.list_events(task_id)
+        with reject_event(self.path, "ActionCreated"):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "event rejected"):
+                runtime.start()
+        self.assertEqual(runtime.task_snapshot(task_id), before)
+        self.assertEqual(runtime.list_events(task_id), events)
+        runtime.start()
+        runtime.wait_until_idle(5)
+        task, actions = runtime.task_snapshot(task_id)
+        self.assertEqual(task.status, TaskState.SUCCEEDED)
+        self.assertEqual([a.action_type for a in actions], ["move", "verify"])
+        self.assertEqual(len(self.decisions(runtime, task_id)), 1)
+
     def test_confirmed_retryable_failure_reuses_action_and_budget(self):
         task_id = self.unknown()
         original, old_context = self.executor.execute.call_args.args
