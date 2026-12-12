@@ -25,6 +25,13 @@ class BoundingBox:
             and 0 <= self.y < self.y + self.height <= height
         )
 
+    def contains_box(self, other: "BoundingBox") -> bool:
+        """比较同一视图内的两个框，边界相同也视为包含。"""
+        return (
+            self.x <= other.x < other.x + other.width <= self.x + self.width
+            and self.y <= other.y < other.y + other.height <= self.y + self.height
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class FrameInfo:

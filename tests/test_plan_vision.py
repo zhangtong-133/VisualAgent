@@ -124,14 +124,16 @@ class VisualPlanningTests(unittest.TestCase):
         self.assertEqual((result["goal"], result["cost"], result["path"]), (None, None, []))
 
     def test_two_templates_matching_one_marker_do_not_mean_arrival(self):
-        # 终点模板和起点图案只有轻微色差，画面中只有起点。
+        # 终点模板与起点图案只有轻微色差或裁剪差异，画面中只有起点。
         similar = self.frame[8:32, 8:32].copy()
         similar[12, 12] += 1
-        self.goal.write_bytes(cv2.imencode(".png", similar)[1].tobytes())
         self.frame[:40, -40:] = 240
-        result = self.query(*self.args, "--screen")
-        self.assertEqual(result["reason"], "ambiguous_markers")
-        self.assertEqual((result["found"], result["cost"], result["path"]), (False, None, []))
+        for template in (similar, similar[1:-1, 1:-1]):
+            with self.subTest(shape=template.shape):
+                self.goal.write_bytes(cv2.imencode(".png", template)[1].tobytes())
+                result = self.query(*self.args, "--screen")
+                self.assertEqual(result["reason"], "ambiguous_markers")
+                self.assertEqual((result["found"], result["cost"], result["path"]), (False, None, []))
 
     def test_duplicate_markers_in_map_do_not_select_an_arbitrary_start(self):
         self.frame[:40, 120:160] = self.frame[:40, :40]

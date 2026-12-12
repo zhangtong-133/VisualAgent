@@ -37,6 +37,14 @@ class LocalizationTests(unittest.TestCase):
         route = plan_route(localize(self.grid, self.start, goal))
         self.assertEqual((route.path, route.cost, route.reason), (((0, 0),), 0, None))
 
+    def test_nested_boxes_are_not_independent_markers(self):
+        inner = replace(self.start, box=BoundingBox(1, 1, 2, 2))
+        outer = replace(self.start, box=BoundingBox(0, 0, 4, 4))
+        for start, goal in ((inner, outer), (outer, inner), (inner, inner)):
+            world = localize(self.grid, start, goal)
+            self.assertEqual((world.start, world.goal), (None, None))
+            self.assertEqual(plan_route(world).reason, "ambiguous_markers")
+
     def test_reject_inconsistent_geometry(self):
         for other in (
             replace(self.start, frame_size=(20, 8)),

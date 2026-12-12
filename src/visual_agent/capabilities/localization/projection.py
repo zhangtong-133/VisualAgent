@@ -45,8 +45,10 @@ def localize(
         raise ValueError("地图画面的每个格子至少需要一个像素")
     origin = _locate(grid, start)
     destination = _locate(grid, goal)
-    # 两个模板可能都命中同一个图标。只有独立的定位证据才能确认已到达。
-    if start.box is not None and start.box == goal.box:
+    # 两个模板可能只是同一图标的不同裁剪。一个框完全包含另一个框时，缺少独立定位依据。
+    if start.box is not None and goal.box is not None and (
+        start.box.contains_box(goal.box) or goal.box.contains_box(start.box)
+    ):
         return WorldModel(grid, None, None, ambiguous_markers=True, frame=frame)
     ambiguous = "ambiguous_match" in (start.reason, goal.reason)
     return WorldModel(grid, origin, destination, ambiguous_markers=ambiguous, frame=frame)
