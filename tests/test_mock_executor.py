@@ -36,7 +36,7 @@ class MockExecutorTests(unittest.TestCase):
         )
         return self.executor.execute(action, self.context)
 
-    def test_delay_and_deadline_limit_wait_without_sleeping(self):
+    def test_delay_and_timeout_limit_wait_without_sleeping(self):
         with patch.object(self.context.cancellation_signal, "wait", return_value=False) as wait:
             self.assertEqual(self.execute(delay_ms=500).outcome, Outcome.SUCCEEDED)
             wait.assert_called_once_with(0.5)
@@ -49,6 +49,32 @@ class MockExecutorTests(unittest.TestCase):
             uuid4(), uuid4(), deadline=datetime.now(UTC) - timedelta(seconds=1),
         )
         self.assertEqual(self.execute(delay_ms=5000).error_code, "MOCK_TIMEOUT")
+
+    def test_late_wakeup_rechecks_absolute_deadline(self):
+        start = datetime.now(UTC)
+        deadline = start + timedelta(seconds=2)
+        self.context = ExecutionContext(uuid4(), uuid4(), deadline=deadline)
+        with (
+            patch("visual_agent.adapters.mock_executor.datetime") as clock,
+            patch.object(self.context.cancellation_signal, "wait", return_value=False) as wait,
+        ):
+            # 计划等待一秒，线程实际在截止时间才重新获得调度。
+            clock.now.side_effect = [start, deadline]
+            result = self.execute(delay_ms=1000)
+        wait.assert_called_once_with(1.0)
+        self.assertEqual((result.error_code, result.retryable), ("MOCK_TIMEOUT", True))
+
+    def test_late_wakeup_rechecks_relative_timeout(self):
+        with (
+            patch("visual_agent.adapters.mock_executor.monotonic", side_effect=[10.0, 12.5]),
+            patch.object(self.context.cancellation_signal, "wait", return_value=False),
+        ):
+            result = self.execute(delay_ms=1000, timeout_ms=2000)
+        self.assertEqual(result.error_code, "MOCK_TIMEOUT")
+
+    def test_deadline_requires_timezone(self):
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            ExecutionContext(uuid4(), uuid4(), deadline=datetime(2026, 12, 12))
 
     def test_malformed_options_are_not_retried(self):
         for options in (

@@ -36,6 +36,10 @@ class ExecutionContext:
     retry_policy: RetryPolicy = field(default_factory=RetryPolicy)
     metadata: JsonObject = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if self.deadline is not None and self.deadline.utcoffset() is None:
+            raise ValueError("deadline requires a timezone")
+
 
 class Outcome(StrEnum):
     SUCCEEDED = "SUCCEEDED"

@@ -81,7 +81,7 @@ ExecutionContext
 └── metadata
 ```
 
-锁、线程事件、取消信号等运行时资源不能写入 SQLite。进程恢复时根据持久化状态重新构造 ExecutionContext。
+`deadline` 可省略，指定时须带时区。锁和控制信号不写入 SQLite，恢复时按持久化状态重建上下文。
 
 ## 暂停和取消
 

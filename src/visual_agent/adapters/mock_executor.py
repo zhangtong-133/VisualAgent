@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from threading import TIMEOUT_MAX
+from time import monotonic
 
 from visual_agent.domain.models import AgentAction, JsonObject
 from visual_agent.ports.executors import ActionResult, ActionSpec, ExecutionContext, Outcome
@@ -30,7 +31,33 @@ def _planned_outcome(options: JsonObject, attempt: int) -> str:
     ):
         raise ValueError("outcomes must be a nonempty list of mock results")
     # 尝试次数从 1 开始。列表耗尽后重复最后一个结果，便于测试重试预算。
-    return outcomes[min(max(attempt, 1), len(outcomes)) - 1]
+    index = max(0, attempt - 1)
+    return outcomes[min(index, len(outcomes) - 1)]
+
+
+def _wait_for_outcome(
+    context: ExecutionContext, planned: str, delay: float, timeout: float,
+) -> str:
+    """取消可打断等待，暂停由调度器在步骤边界处理。"""
+    deadline = context.deadline
+    wait_limit = timeout
+    if deadline is not None:
+        remaining = (deadline - datetime.now(UTC)).total_seconds()
+        wait_limit = min(timeout, max(0.0, remaining))
+
+    started = monotonic()
+    if context.cancellation_signal.wait(min(delay, wait_limit)):
+        return "cancelled"
+    # 即使超时也不能把待核实的外部效果当成已确认失败。
+    if planned == "unknown":
+        return planned
+
+    # 线程可能晚于计划时间醒来。相对时长使用单调时钟，绝对截止时间按 UTC 复核。
+    if delay >= wait_limit or monotonic() - started >= timeout:
+        return "timeout"
+    if deadline is not None and datetime.now(UTC) >= deadline:
+        return "timeout"
+    return planned
 
 
 class MockActionExecutor:
@@ -44,24 +71,18 @@ class MockActionExecutor:
             options = action.input
             if not isinstance(options, dict):
                 raise ValueError("Mock input must be a JSON object")
-            outcome = _planned_outcome(options, action.attempt)
+            planned = _planned_outcome(options, action.attempt)
             delay = _seconds(options, "delay_ms")
             timeout = _seconds(options, "timeout_ms") if "timeout_ms" in options else float("inf")
         except ValueError as error:
             return ActionResult(Outcome.FAILED, error_code="INVALID_MOCK_INPUT", error_message=str(error))
 
-        if context.deadline is not None:
-            remaining = (context.deadline - datetime.now(UTC)).total_seconds()
-            timeout = min(timeout, max(0.0, remaining))
-
-        # 使用可中断等待，取消请求无需等到模拟耗时结束。暂停由调度器在步骤边界处理。
-        if context.cancellation_signal.wait(min(delay, timeout)):
+        outcome = _wait_for_outcome(context, planned, delay, timeout)
+        if outcome == "cancelled":
             return ActionResult(Outcome.CANCELLED)
-
-        # 超时无法证明外部动作未生效。显式模拟未知结果时优先保留核实路径。
         if outcome == "unknown":
             return ActionResult(Outcome.UNKNOWN, error_code="MOCK_UNKNOWN", error_message="动作效果未确认")
-        if outcome == "timeout" or delay >= timeout:
+        if outcome == "timeout":
             return ActionResult(
                 Outcome.FAILED, error_code="MOCK_TIMEOUT", error_message="动作超时且确认未生效",
                 retryable=True,
