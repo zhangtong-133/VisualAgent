@@ -27,6 +27,17 @@ $agent = '.\.venv\Scripts\visual-agent.exe'
 
 最后一条使用自备的目标图和场景图。仅当把 `--image .\scene.png` 换成 `--screen` 时才采集主屏一帧。命令输出 JSON，不保存截图或操作桌面。如何选择算法和设置阈值见[视觉感知模块](docs/modules/perception.md)。
 
+## 定位与路径规划
+
+[示例地图](examples/grid.txt)用 `.` 表示通路、`#` 表示障碍。首条命令只需基础安装。第二条使用视觉依赖，在合成画面中识别起终点。两条命令都应绕过中间的墙，返回 `cost=8`。
+
+```powershell
+& $agent plan route --map .\examples\grid.txt --start 0 0 --goal 4 0
+& $agent plan demo
+```
+
+使用自己的地图和标记时，运行 `plan vision --map grid.txt --image map.png --start-template self.png --goal-template goal.png`。画面范围见[定位说明](docs/modules/localization.md)。命令只返回路径，不执行移动。
+
 ## 运行模拟任务
 
 **创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。相同 `--request-id` 返回同一任务。
@@ -65,5 +76,7 @@ exit
 | [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
 | [`adapters`](docs/modules/adapters.md) | 模拟动作执行器与三步演示任务 |
 | [`capabilities/perception`](docs/modules/perception.md) | 单帧采集、模板匹配与特征匹配 |
+| [`capabilities/localization`](docs/modules/localization.md) | 栅格地图、视觉定位与世界模型 |
+| [`capabilities/planning`](docs/modules/planning.md) | 四方向 A* 最短路径规划 |
 
 省略数据库路径时，任务保存在 `data/agent.db`。存储示例见[创建任务并读取事件](docs/modules/infrastructure.md#创建任务并读取事件)。

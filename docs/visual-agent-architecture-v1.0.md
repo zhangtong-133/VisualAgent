@@ -10,7 +10,7 @@
 - **持久化：** SQLite
 - **执行模型：** 单 Runtime、单任务串行、同步接口
 
-Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模拟执行器验证任务调度和故障恢复。V1.1 增加独立的只读视觉感知能力，真实动作控制留待后续版本接入。
+Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模拟执行器验证任务调度和故障恢复。独立命令支持视觉感知、栅格定位和路径规划，真实动作控制留待后续版本接入。
 
 本文及各模块文档描述 V1.0 的目标设计。当前实现进度见 [README](../README.md)，阶段安排、工程结构、测试要求和后续版本规划见[开发与验收](development.md)。
 
@@ -25,6 +25,8 @@ Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模�
 | [Infrastructure 基础设施](modules/infrastructure.md) | SQLite 表结构、事务、幂等、日志与系统服务 |
 | [Adapters 适配器](modules/adapters.md) | Mock 执行场景、结果判定与适配器扩展 |
 | [Perception 视觉感知](modules/perception.md) | 单帧采集、目标匹配与观察结果 |
+| [Localization 定位](modules/localization.md) | 栅格地图、像素坐标转换与世界模型 |
+| [Planning 规划](modules/planning.md) | A* 搜索、路径代价与不可达原因 |
 
 ## 模块如何协作
 

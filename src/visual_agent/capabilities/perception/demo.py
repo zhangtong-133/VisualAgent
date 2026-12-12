@@ -25,3 +25,21 @@ def demo_images(*, rotated: bool = False) -> tuple[Image, Image]:
         matrix = cv2.getRotationMatrix2D((400, 180), 20, 1.15)
         frame = cv2.warpAffine(frame, matrix, (640, 360), borderMode=cv2.BORDER_REPLICATE)
     return frame, target
+
+
+def navigation_images(rows: tuple[str, ...]) -> tuple[Image, Image, Image]:
+    """生成演示地图及两张标记模板。首行两端分别放置圆形和十字。"""
+    side = 40
+    frame = np.full((len(rows) * side, len(rows[0]) * side, 3), 240, dtype=np.uint8)
+    for y, row in enumerate(rows):
+        for x, tile in enumerate(row):
+            if tile == "#":
+                frame[y * side:(y + 1) * side, x * side:(x + 1) * side] = 65
+
+    start = np.full((24, 24, 3), 240, dtype=np.uint8)
+    goal = start.copy()
+    cv2.circle(start, (12, 12), 8, (175, 87, 20), -1)
+    cv2.drawMarker(goal, (12, 12), (35, 70, 190), cv2.MARKER_CROSS, 18, 3)
+    frame[8:32, 8:32] = start
+    frame[8:32, -32:-8] = goal
+    return frame, start, goal

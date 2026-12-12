@@ -6,7 +6,7 @@
 
 V1.0 的交付目标是让用户通过 CLI 提交一个多步 demo 任务，观察 Mock 执行过程，暂停、恢复或取消任务，并在进程重启后查到完整的状态和事件。若执行结果无法确认，Runtime 应保留待核实状态，避免重复执行。
 
-M0.1 至 M0.6 已完成。单 Runtime、SQLite 和模拟执行器支持 [CLI 演示](../README.md#运行模拟任务)和 Python 调用。视觉感知已独立接入，见[版本规划](#后续架构演进规划)。
+M0.1 至 M0.6 已完成。单 Runtime、SQLite 和模拟执行器支持 [CLI 演示](../README.md#运行模拟任务)和 Python 调用。后续能力见[版本规划](#后续架构演进规划)。
 
 | 阶段 | 交付结果 |
 | --- | --- |
@@ -127,23 +127,7 @@ feat(domain): 区分动作尝试失败与最终失败
 
 ### V1.2：定位与路径规划
 
-引入：
-
-- 地图模型。
-- 坐标系统。
-- Localization。
-- A* 路径规划。
-- WorldModel。
-
-新增模块：
-
-```text
-capabilities/
-├── localization/
-└── planning/
-```
-
-目标：实现基于环境模型的自主任务规划。
+已完成。[定位模块](modules/localization.md)将已知坐标或同帧识别结果转换为栅格世界模型，[规划模块](modules/planning.md)用 A* 计算最短路径。[规划测试](../tests/test_planning.py)与广度优先搜索对照，[视觉集成测试](../tests/test_plan_vision.py)覆盖区域裁剪、定位失败和绕障。
 
 ### V1.3：动作执行与闭环控制
 

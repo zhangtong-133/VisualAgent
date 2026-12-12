@@ -15,6 +15,7 @@
 | `task pause ID`、`task resume ID`、`task cancel ID` | 按[调度约定](runtime.md#调度与控制约定)控制任务 |
 | `runtime start`、`runtime status` | 启动交互会话、查看运行状态与任务计数 |
 | `vision demo`、`vision match` | 独立命令，返回[单帧观察结果](perception.md)，命令成功时用 `found` 判断是否命中 |
+| `plan route`、`plan demo`、`plan vision` | 独立命令，返回[规划结果](planning.md)，用 `found` 判断是否存在路径 |
 
 单次创建和恢复命令等待调度空闲。会话内用 `last` 引用最近提交的任务，`runtime wait` 等待空闲，`exit` 等当前步骤结束后退出。同一数据库只允许一个运行时调度，其他进程可查询。
 

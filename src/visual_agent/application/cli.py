@@ -20,6 +20,7 @@ from visual_agent.domain.models import JsonValue
 from visual_agent.domain.transitions import InvalidTransition
 from visual_agent.infrastructure.session import SessionBusy, session_active
 
+from .planning import configure_plan, run_plan
 from .service import AgentService
 from .vision import configure_vision, run_vision
 
@@ -34,7 +35,7 @@ def _goal(text: str) -> JsonValue:
 def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent" if interactive else "visual-agent",
-        description="Visual Agent 模拟任务运行时与单帧视觉感知",
+        description="Visual Agent 模拟任务运行时、视觉感知与路径规划",
     )
     if not interactive:
         try:
@@ -70,7 +71,12 @@ def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
         runtime.add_parser("wait", help="等待调度空闲")
     else:
         runtime.add_parser("start", help="进入交互会话，输入 exit 退出")
-        configure_vision(groups.add_parser("vision", help="在一帧画面中查找目标"))
+        vision = groups.add_parser("vision", help="在一帧画面中查找目标")
+        vision.set_defaults(standalone=run_vision)
+        configure_vision(vision)
+        plan = groups.add_parser("plan", help="在栅格地图上规划路径")
+        plan.set_defaults(standalone=run_plan)
+        configure_plan(plan)
     return parser
 
 
@@ -167,9 +173,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     interactive = args.command == "start"
     try:
-        # 单帧感知不需要创建任务、打开数据库或持有调度锁。
-        if args.group == "vision":
-            _print(run_vision(args))
+        # 只读能力无需创建任务、打开数据库或持有调度锁。
+        if hasattr(args, "standalone"):
+            _print(args.standalone(args))
             return 0
         runtime = build_runtime(
             MockActionExecutor(), args.db, log_stream=sys.stderr if args.log else None,

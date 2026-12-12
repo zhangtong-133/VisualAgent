@@ -55,6 +55,19 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(main(["vision", "demo"]), 1)
         self.assertIn(".[vision]", errors.getvalue())
 
+    def test_plan_route_needs_no_database_or_vision_dependencies(self):
+        path = self.path.with_suffix(".txt")
+        path.write_text("..#..\n..#..\n.....\n", encoding="utf-8-sig")
+        args = ("plan", "route", "--map", str(path), "--start", "0", "0", "--goal", "4", "0")
+        result = self.query(*args)
+        self.assertEqual((result["found"], result["cost"]), (True, 8))
+        self.assertEqual((result["path"][0], result["path"][-1]), ([0, 0], [4, 0]))
+        path.write_text("..#..", encoding="utf-8")
+        self.assertEqual(self.query(*args)["reason"], "unreachable")
+        path.write_text("..X..", encoding="utf-8")
+        self.assertIn("地图", self.invoke(*args, code=2).stderr)
+        self.assertFalse(self.path.exists())
+
     def test_create_idempotently_then_query_task_actions_and_events(self):
         goal = {"target": "示例 目标", "options": {"visible": True}}
         args = ("task", "create", "--type", "demo", "--request-id", "demo-1")
