@@ -62,3 +62,14 @@ class AgentServiceTests(unittest.TestCase):
             self.service.control("resume", uuid4())
         self.runtime.start.assert_not_called()
         self.runtime.resume.assert_not_called()
+
+    def test_missing_vision_does_not_consume_a_paused_navigation_attempt(self):
+        task = self.runtime.get_task.return_value
+        task.status, task.task_type = "PAUSED", "navigate"
+        for interactive in (True, False):
+            service = AgentService(self.runtime, interactive=interactive)
+            with unittest.mock.patch("visual_agent.application.service.vision_available", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "vision"):
+                    service.control("resume", uuid4())
+        self.runtime.start.assert_not_called()
+        self.runtime.resume.assert_not_called()

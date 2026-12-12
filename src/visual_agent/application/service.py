@@ -84,9 +84,13 @@ class AgentService:
 
     def control(self, operation: str, task_id: UUID) -> dict:
         if operation == "resume":
+            task = self._require_task(task_id)
+            if task.status != TaskState.PAUSED:
+                raise InvalidTransition("只能恢复已暂停的任务")
+            # 先检查运行条件，避免恢复失败后把暂停任务变成待核实并消耗尝试次数。
+            if task.task_type == "navigate" and not vision_available():
+                raise RuntimeError(VISION_INSTALL_HINT)
             if not self.interactive:
-                if self._require_task(task_id).status != TaskState.PAUSED:
-                    raise InvalidTransition("只能恢复已暂停的任务")
                 self.runtime.start()
             self.runtime.resume(task_id)
             return self._after_dispatch(task_id)

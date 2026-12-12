@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,8 +23,8 @@ def navigation_runtime(path):
     return build_runtime(executor, path, verifier=executor.verify)
 
 
-def crash_during_second_step(path):
-    """第二步已发现障碍，在提交结果和变更后的地图前强制结束测试子进程。"""
+def crash_during_second_step(path, *, after_commit=False):
+    """第二步发现障碍后，在结果事务提交前或刚提交后强制退出子进程。"""
     commit = SQLiteUnitOfWork.commit
     completed = 0
 
@@ -31,6 +33,8 @@ def crash_during_second_step(path):
         if any(e.event_type == "ActionSucceeded" for e in work.events.transaction_events()):
             completed += 1
             if completed == 2:
+                if after_commit:
+                    commit(work)
                 os._exit(74)
         commit(work)
 
@@ -141,14 +145,72 @@ class NavigationTests(unittest.TestCase):
         action, = cancelled["actions"]
         self.assertEqual((cancelled["status"], action.status), ("CANCELLED", "CANCELLED"))
 
-    def test_crash_rolls_back_step_and_restarts_only_uncommitted_decision(self):
+    def test_expired_deadline_stops_before_moving(self):
+        execute = ControlledExecutor.execute
+
+        def expire(executor, action, context):
+            expired = datetime.now(UTC) - timedelta(seconds=1)
+            return execute(executor, action, replace(context, deadline=expired))
+
+        with patch.object(ControlledExecutor, "execute", expire), patch.object(GridEnvironment, "move") as move:
+            task = self.create()
+        move.assert_not_called()
+        self.assertEqual((task["status"], task["error_code"]), ("FAILED", "GRID_TIMEOUT"))
+
+    def test_deadline_during_verification_discards_tentative_movement(self):
+        execute = ControlledExecutor.execute
+        observe = GridEnvironment.observe
+        now = datetime.now(UTC)
+        deadline = now + timedelta(seconds=1)
+
+        def start_attempt(executor, action, context):
+            clock.now.return_value = now
+            return execute(executor, action, replace(context, deadline=deadline))
+
+        def slow_verification(env):
+            if env.position != env.state.position:
+                clock.now.return_value = deadline
+            return observe(env)
+
+        with (
+            patch("visual_agent.adapters.navigation.datetime") as clock,
+            patch.object(ControlledExecutor, "execute", start_attempt),
+            patch.object(GridEnvironment, "observe", slow_verification),
+        ):
+            task = self.create()
+        action, = task["actions"]
+        self.assertEqual((action.error_code, action.attempt), ("GRID_TIMEOUT", 3))
+        self.assertEqual(action.input["start"], [0, 0])
+        self.assertIsNone(action.output)
+
+    def crash_child(self, *, after_commit):
         child = subprocess.run(
             [sys.executable, "-B", "-c", "from test_navigation import crash_during_second_step;"
-             "import sys; crash_during_second_step(sys.argv[1])", str(self.path)],
+             "import sys; crash_during_second_step(sys.argv[1], after_commit=sys.argv[2]=='1')",
+             str(self.path), str(int(after_commit))],
             env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(Path(__file__).parent), *sys.path])),
             capture_output=True, timeout=20,
         )
         self.assertEqual(child.returncode, 74, child.stderr)
+
+    def test_crash_after_commit_keeps_discovered_obstacle_without_replaying(self):
+        self.crash_child(after_commit=True)
+        task, = self.runtime.list_tasks()
+        first, blocked, pending = self.runtime.list_actions(task.task_id)
+        self.assertEqual(blocked.output["feedback"], "blocked")
+        self.assertEqual((pending.status, pending.attempt), ("CREATED", 0))
+        self.assertEqual(pending.input["rows"][0], "..#..")
+        self.runtime.start()
+        self.runtime.wait_until_idle(10)
+        finished, actions = self.runtime.task_snapshot(task.task_id)
+        self.assertEqual(finished.status, "SUCCEEDED")
+        self.assertEqual(actions[:2], [first, blocked])
+        self.assertEqual(actions[2].action_id, pending.action_id)
+        self.assertEqual(actions[2].output["requested"], [1, 1])
+        self.assertEqual([a.attempt for a in actions], [1] * 7)
+
+    def test_crash_rolls_back_step_and_restarts_only_uncommitted_decision(self):
+        self.crash_child(after_commit=False)
         task, = self.runtime.list_tasks()
         first, interrupted = self.runtime.list_actions(task.task_id)
         self.assertEqual((first.status, interrupted.status), ("SUCCEEDED", "RUNNING"))

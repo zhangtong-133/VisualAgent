@@ -1,5 +1,7 @@
 """受控导航的一次闭环。Runtime 决定何时调度、暂停、重试或恢复。"""
 
+from datetime import UTC, datetime
+
 from visual_agent.capabilities.localization import Cell, WorldModel
 from visual_agent.capabilities.perception import vision_available
 from visual_agent.capabilities.planning import plan_route
@@ -23,9 +25,26 @@ def _verified(world: WorldModel, expected: Cell, target: Cell) -> bool:
     return not world.ambiguous_markers and world.start == expected and world.goal == target
 
 
+def _stop_requested(context: ExecutionContext, delay_ms: int = 0) -> ActionResult | None:
+    """等待不得越过截止时间。视觉计算也会耗时，每次观察后重新检查。"""
+    delay = delay_ms / 1000
+    deadline = context.deadline
+    if deadline is not None:
+        remaining = (deadline - datetime.now(UTC)).total_seconds()
+        delay = min(delay, max(0.0, remaining))
+    if context.cancellation_signal.wait(delay):
+        return ActionResult(Outcome.CANCELLED)
+    if deadline is not None and datetime.now(UTC) >= deadline:
+        # 超时只会丢弃本次沙箱副本，不提交位置或追加后续动作。
+        return ActionResult(Outcome.FAILED, error_code="GRID_TIMEOUT", retryable=True)
+    return None
+
+
 def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     env = GridEnvironment(state)
     before = env.observe()
+    if stop := _stop_requested(context):
+        return stop
     if not _verified(before, state.position, state.target):
         return ActionResult(Outcome.FAILED, error_code="LOCALIZATION_FAILED", retryable=True)
 
@@ -38,11 +57,13 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
             **output, "feedback": "arrived", "after": list(state.position), "verified": True,
         })
 
-    if context.cancellation_signal.wait(state.delay_ms / 1000):
-        return ActionResult(Outcome.CANCELLED)
+    if stop := _stop_requested(context, state.delay_ms):
+        return stop
     requested = route.path[1]
     moved = env.move(requested)
     after = env.observe()
+    if stop := _stop_requested(context):
+        return stop
     expected = requested if moved else state.position
     output.update(requested=list(requested), after=list(after.start) if after.start is not None else None)
     output["verified"] = _verified(after, expected, state.target)
@@ -72,8 +93,8 @@ class ControlledExecutor:
     def execute(self, action: AgentAction, context: ExecutionContext) -> ActionResult:
         if action.action_type != GRID_STEP:
             return self.mock.execute(action, context)
-        if context.cancellation_signal.is_set():
-            return ActionResult(Outcome.CANCELLED)
+        if stop := _stop_requested(context):
+            return stop
         try:
             state = GridState.parse(action.input)
         except ValueError as error:
