@@ -8,20 +8,21 @@ from visual_agent.domain.models import AgentAction, JsonObject
 from visual_agent.ports.executors import ActionResult, ActionSpec, ExecutionContext, Outcome
 
 
-def demo_steps() -> tuple[ActionSpec, ...]:
-    """移动首次失败，重试成功后继续验证。每次调用生成独立的输入。"""
-    return (
-        ActionSpec("observe"),
-        ActionSpec("move", {"outcomes": ["failure", "success"]}, max_attempts=2),
-        ActionSpec("verify"),
-    )
-
-
-def _seconds(options: JsonObject, name: str) -> float:
-    value = options.get(name, 0)
+def _milliseconds(value: object, name: str) -> int:
     if type(value) is not int or not 0 <= value <= TIMEOUT_MAX * 1000:
-        raise ValueError(f"{name} must be a non-negative millisecond delay within platform limits")
-    return value / 1000
+        raise ValueError(f"{name} 必须是平台允许的非负毫秒数")
+    return value
+
+
+def demo_steps(delay_ms: int = 0) -> tuple[ActionSpec, ...]:
+    """移动首次失败，重试成功后继续验证。每次调用生成独立的输入。"""
+    delay = _milliseconds(delay_ms, "delay_ms")
+    timing: JsonObject = {"delay_ms": delay} if delay else {}
+    return (
+        ActionSpec("observe", timing.copy()),
+        ActionSpec("move", {**timing, "outcomes": ["failure", "success"]}, max_attempts=2),
+        ActionSpec("verify", timing.copy()),
+    )
 
 
 def _planned_outcome(options: JsonObject, attempt: int) -> str:
@@ -72,8 +73,10 @@ class MockActionExecutor:
             if not isinstance(options, dict):
                 raise ValueError("Mock input must be a JSON object")
             planned = _planned_outcome(options, action.attempt)
-            delay = _seconds(options, "delay_ms")
-            timeout = _seconds(options, "timeout_ms") if "timeout_ms" in options else float("inf")
+            delay = _milliseconds(options.get("delay_ms", 0), "delay_ms") / 1000
+            timeout = float("inf")
+            if "timeout_ms" in options:
+                timeout = _milliseconds(options["timeout_ms"], "timeout_ms") / 1000
         except ValueError as error:
             return ActionResult(Outcome.FAILED, error_code="INVALID_MOCK_INPUT", error_message=str(error))
 

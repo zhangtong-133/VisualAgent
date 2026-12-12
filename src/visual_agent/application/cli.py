@@ -1,11 +1,184 @@
+"""命令行与交互会话共用参数解析、命令分派和错误处理。"""
+
 import argparse
-from importlib.metadata import version
+import json
+import os
+import shlex
+import sqlite3
+import sys
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
+from io import TextIOWrapper
+from pathlib import Path
+from uuid import UUID
+
+from visual_agent.adapters.mock_executor import MockActionExecutor
+from visual_agent.bootstrap import build_runtime
+from visual_agent.domain.models import JsonValue
+from visual_agent.domain.transitions import InvalidTransition
+from visual_agent.infrastructure.session import SessionBusy, claim_session, session_active
+
+from .service import AgentService
 
 
-def main() -> None:
+def _goal(text: str) -> JsonValue:
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise argparse.ArgumentTypeError("目标必须是有效的 JSON") from error
+
+
+def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="visual-agent", description="Visual Agent Runtime 工程入口"
+        prog="agent" if interactive else "visual-agent",
+        description="Visual Agent 模拟任务运行时",
     )
-    parser.add_argument("--version", action="version", version=version("visual-agent"))
-    parser.parse_args()
-    parser.print_help()
+    if not interactive:
+        try:
+            release = version("visual-agent")
+        except PackageNotFoundError:
+            release = "dev"
+        parser.add_argument("--version", action="version", version=release)
+        parser.add_argument("--db", type=Path, default=Path("data/agent.db"), help="SQLite 文件路径")
+        parser.add_argument("--log", action="store_true", help="将 JSON 日志写入标准错误流")
+
+    groups = parser.add_subparsers(dest="group", required=True)
+    tasks = groups.add_parser("task", help="创建、查询和控制任务").add_subparsers(
+        dest="command", required=True,
+    )
+    create = tasks.add_parser("create", help="提交三步模拟任务")
+    create.add_argument("--type", choices=["demo"], default="demo")
+    create.add_argument("--goal", type=_goal, default="{}", help="JSON 目标对象")
+    create.add_argument("--request-id", help="幂等请求标识，默认生成 UUID")
+    create.add_argument("--delay-ms", type=int, default=0, help="每次动作尝试的模拟耗时")
+    tasks.add_parser("list", help="列出全部任务")
+    for name, help_text in (
+        ("status", "查看任务和动作"), ("events", "查看事件"), ("pause", "暂停任务"),
+        ("resume", "恢复任务"), ("cancel", "取消任务"),
+    ):
+        command = tasks.add_parser(name, help=help_text)
+        command.add_argument("task_id", help="任务 UUID，交互会话可用 last")
+
+    runtime = groups.add_parser("runtime", help="管理运行时").add_subparsers(
+        dest="command", required=True,
+    )
+    runtime.add_parser("status", help="查看会话状态和任务计数")
+    if interactive:
+        runtime.add_parser("wait", help="等待调度空闲")
+    else:
+        runtime.add_parser("start", help="进入交互会话，输入 exit 退出")
+    return parser
+
+
+def _serialize(value: object):
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    raise TypeError(f"无法输出 {type(value).__name__}")
+
+
+def _print(value: object) -> None:
+    # Windows 管道的代码页可能与控制台不同，重定向时用 JSON 转义保留所有字符。
+    print(json.dumps(
+        value, default=_serialize, ensure_ascii=not sys.stdout.isatty(), allow_nan=False,
+    ), flush=True)
+
+
+def _dispatch(service: AgentService, args: argparse.Namespace) -> object:
+    if args.group == "runtime":
+        if args.command == "wait":
+            service.runtime.wait_until_idle()
+        running = True if service.interactive else session_active(args.db)
+        return service.runtime_status(running)
+    if args.command == "create":
+        return service.create(args.goal, args.request_id, args.delay_ms)
+    if args.command == "list":
+        return service.runtime.list_tasks()
+    task_id = service.resolve_id(args.task_id)
+    if args.command == "status":
+        return service.describe(task_id)
+    if args.command == "events":
+        return service.events(task_id)
+    return service.control(args.command, task_id)
+
+
+def _error(error: Exception) -> int:
+    if isinstance(error, KeyError):
+        code, message = 3, f"任务不存在 {error.args[0]}"
+    elif isinstance(error, (InvalidTransition, SessionBusy)):
+        code, message = 4, f"操作被拒绝，{error}"
+    elif isinstance(error, ValueError):
+        code, message = 2, f"参数错误，{error}"
+    else:
+        code, message = 1, f"运行失败，{error}"
+    print(message, file=sys.stderr, flush=True)
+    return code
+
+
+_COMMAND_ERRORS = (KeyError, ValueError, RuntimeError, OSError, sqlite3.Error)
+
+
+def _session(service: AgentService) -> None:
+    parser = _parser(interactive=True)
+    service.runtime.start()
+    _print(service.runtime_status(True))
+    if sys.stdin.isatty():
+        print("输入 task -h 查看命令，last 表示最近提交的任务，exit 退出。", file=sys.stderr)
+    while True:
+        try:
+            if sys.stdin.isatty():
+                print("agent> ", end="", file=sys.stderr, flush=True)
+            line = sys.stdin.readline()
+            if not line or line.strip() == "exit":
+                return
+            if not line.strip():
+                continue
+            args = parser.parse_args(shlex.split(line))
+            _print(_dispatch(service, args))
+        except SystemExit:
+            # argparse 的帮助和参数错误只结束当前命令，保留正在运行的任务。
+            continue
+        except _COMMAND_ERRORS as error:
+            _error(error)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    # Windows 下重定向会回退到系统代码页。统一管道编码，同时尊重用户显式配置。
+    if os.name == "nt" and not os.environ.get("PYTHONIOENCODING"):
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if isinstance(stream, TextIOWrapper) and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors=stream.errors)
+    parser = _parser()
+    arguments = sys.argv[1:] if argv is None else argv
+    if not arguments:
+        parser.print_help()
+        return 0
+    args = parser.parse_args(arguments)
+    interactive = args.command == "start"
+    # 查询不启动恢复扫描，也不占用调度进程的独占锁。
+    readonly = args.command in ("status", "list", "events")
+    try:
+        lock = nullcontext() if readonly else claim_session(args.db)
+        with lock:
+            runtime = build_runtime(
+                MockActionExecutor(), args.db, log_stream=sys.stderr if args.log else None,
+            )
+            service = AgentService(runtime, interactive=interactive)
+            try:
+                if interactive:
+                    _session(service)
+                else:
+                    _print(_dispatch(service, args))
+            finally:
+                runtime.shutdown(wait_for_boundary=True)
+    except _COMMAND_ERRORS as error:
+        return _error(error)
+    except KeyboardInterrupt:
+        return 130
+    return 0

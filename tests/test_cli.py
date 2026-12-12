@@ -1,0 +1,146 @@
+"""从真实命令行进程验证用户可见的返回值、退出码和跨进程恢复。"""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Timer
+from uuid import uuid4
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "模拟 任务.db"
+        self.command = [sys.executable, "-B", "-m", "visual_agent", "--db", str(path)]
+        self.env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path), PYTHONIOENCODING="utf-8")
+
+    def invoke(self, *args, stdin="", code=0):
+        result = subprocess.run(
+            [*self.command, *args], input=stdin, capture_output=True, env=self.env,
+            encoding="utf-8", timeout=15,
+        )
+        self.assertEqual(result.returncode, code, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+    def query(self, *args):
+        return json.loads(self.invoke(*args).stdout)
+
+    def session(self, *lines):
+        result = self.invoke("runtime", "start", stdin="\n".join(lines))
+        return [json.loads(row) for row in result.stdout.splitlines()]
+
+    def test_redirected_help_and_errors_default_to_utf8(self):
+        self.env.pop("PYTHONIOENCODING", None)
+        self.assertIn("模拟任务运行时", self.invoke("--help").stdout)
+        error = self.invoke("task", "status", str(uuid4()), code=3)
+        self.assertIn("任务不存在", error.stderr)
+
+    def test_create_idempotently_then_query_task_actions_and_events(self):
+        goal = {"target": "示例 目标", "options": {"visible": True}}
+        args = ("task", "create", "--type", "demo", "--request-id", "demo-1")
+        result = self.invoke("--log", *args, "--goal", json.dumps(goal, ensure_ascii=False))
+        task = json.loads(result.stdout)
+        task_id = task["task_id"]
+        self.assertEqual((task["status"], task["goal"]), ("SUCCEEDED", goal))
+        self.assertEqual([action["attempt"] for action in task["actions"]], [1, 2, 1])
+        self.assertEqual(self.query(*args), task)
+        self.assertEqual(self.query("task", "status", task_id), task)
+        self.assertEqual([row["task_id"] for row in self.query("task", "list")], [task_id])
+        events = self.query("task", "events", task_id)
+        logs = [json.loads(row) for row in result.stderr.splitlines()]
+        self.assertEqual(
+            [row["event_id"] for row in logs if "event_id" in row],
+            [event["event_id"] for event in events],
+        )
+        self.assertEqual(events[-1]["event_type"], "TaskSucceeded")
+        self.assertEqual(self.query("runtime", "status"), {"status": "STOPPED", "tasks": {"SUCCEEDED": 1}})
+
+    def test_bad_requests_have_distinct_exit_codes_and_no_partial_tasks(self):
+        for goal in ("{", "[]", '{"n": NaN}', '{"n": 1e999}'):
+            with self.subTest(goal=goal):
+                result = self.invoke("task", "create", "--goal", goal, code=2)
+                self.assertIn("JSON", result.stderr)
+        self.invoke("task", "create", "--delay-ms", "-1", code=2)
+        self.invoke("task", "create", "--request-id", " ", code=2)
+        self.invoke("task", "status", "not-a-uuid", code=2)
+        for command in ("status", "events", "cancel", "resume", "pause"):
+            result = self.invoke("task", command, str(uuid4()), code=3)
+            self.assertIn("任务不存在", result.stderr)
+        self.assertEqual(self.query("task", "list"), [])
+        task = self.query("task", "create")
+        for command in ("pause", "resume", "cancel"):
+            result = self.invoke("task", command, task["task_id"], code=4)
+            self.assertIn("操作被拒绝", result.stderr)
+        self.assertEqual(self.query("task", "status", task["task_id"]), task)
+
+    def test_interactive_control_survives_parse_errors(self):
+        result = self.invoke("runtime", "start", stdin="\n".join([
+            "task create --goal bad-json",
+            """task create --goal '{"target":"中文 目标"}' --delay-ms 300""",
+            "task pause last", "task resume last", "task cancel last",
+            "task status last", "runtime wait", "exit",
+        ]))
+        self.assertIn("JSON", result.stderr)
+        ready, first, paused, resumed, cancelled, current, idle = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(ready["status"], "RUNNING")
+        self.assertEqual(first["goal"], {"target": "中文 目标"})
+        self.assertEqual([first["status"], paused["status"], resumed["status"]],
+                         ["RUNNING", "PAUSED", "RUNNING"])
+        self.assertEqual(current, cancelled)
+        self.assertEqual(current["status"], "CANCELLED")
+        self.assertEqual(idle["tasks"], {"CANCELLED": 1})
+        self.assertEqual(current["actions"][-1]["attempt"], 0)
+
+    def test_paused_task_can_resume_in_a_new_process(self):
+        _, _, paused = self.session("task create --delay-ms 200", "task pause last", "exit")
+        self.assertEqual(paused["status"], "PAUSED")
+        completed = self.query("task", "resume", paused["task_id"])
+        self.assertEqual(completed["status"], "SUCCEEDED")
+        self.assertEqual([step["attempt"] for step in completed["actions"]], [1, 2, 1])
+
+    def test_cancel_queued_task_offline_does_not_dispatch_it(self):
+        _, _, queued = self.session("task create --delay-ms 700", "task create", "exit")
+        self.assertEqual(queued["status"], "QUEUED")
+        cancelled = self.query("task", "cancel", queued["task_id"])
+        self.assertEqual(cancelled["status"], "CANCELLED")
+        self.assertEqual([a["attempt"] for a in cancelled["actions"]], [0, 0, 0])
+
+    def test_crash_and_restart_without_replaying_an_action(self):
+        # 只终止测试创建的 Python 子进程。读到 RUNNING 后，首次执行意图已经提交。
+        with subprocess.Popen(
+            [*self.command, "runtime", "start"], env=self.env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+        ) as process:
+            watchdog = Timer(20, process.kill)
+            watchdog.start()
+            try:
+                self.assertEqual(json.loads(process.stdout.readline())["status"], "RUNNING")
+                process.stdin.write("task create --delay-ms 30000\n")
+                process.stdin.flush()
+                running = json.loads(process.stdout.readline())
+                task_id = running["task_id"]
+                self.assertEqual(running["status"], "RUNNING")
+                self.assertEqual(self.query("runtime", "status")["status"], "RUNNING")
+                self.invoke("runtime", "start", code=4)
+                self.invoke("task", "create", code=4)
+                self.assertEqual(self.query("task", "status", task_id), running)
+            finally:
+                watchdog.cancel()
+                process.kill()
+                process.wait(timeout=5)
+
+        # 离线查询只能看到中断时的快照，显式启动才执行核实。
+        self.assertEqual(self.query("task", "status", task_id), running)
+        for _ in range(2):
+            ready, task, events = self.session(f"task status {task_id}", f"task events {task_id}", "exit")
+            self.assertEqual(ready["tasks"], {"RECOVERING": 1})
+            self.assertEqual(task["status"], "RECOVERING")
+            self.assertEqual([a["attempt"] for a in task["actions"]], [1, 0, 0])
+            self.assertEqual(sum(e["event_type"] == "ActionStarted" for e in events), 1)
+            self.assertEqual(events[-1]["payload"]["decision"], "WAIT")

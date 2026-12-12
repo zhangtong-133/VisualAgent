@@ -96,6 +96,10 @@ class Scheduler:
 
     def cancel(self, task_id: UUID) -> None:
         with self._changed:
+            # 离线取消排队任务时不先启动工作线程，避免目标动作抢先执行。
+            if self._worker is None and not self._stopping:
+                self.manager.cancel_pending(task_id)
+                return
             self._check_running()
             active = self._active
             if active is not None and active.task.task_id == task_id:
@@ -118,6 +122,16 @@ class Scheduler:
         if self.manager.status(active.task.task_id) == TaskState.RECOVERING:
             raise InvalidTransition("Action outcome requires verification")
 
+    def wait_for_dispatch(self) -> None:
+        """交互提交后等待首次派发，避免紧随其后的控制命令抢在执行意图提交之前。"""
+        with self._changed:
+            self._check_running()
+            if not self._changed.wait_for(
+                lambda: self._active is not None or not self._queue, self.timeout,
+            ):
+                raise TimeoutError("等待动作派发超时")
+            self._raise_if_failed()
+
     def wait_until_idle(self, timeout: float | None) -> None:
         with self._changed:
             self._check_running()
@@ -127,7 +141,7 @@ class Scheduler:
                 raise TimeoutError("Runtime is still busy")
             self._raise_if_failed()
 
-    def shutdown(self) -> None:
+    def shutdown(self, *, wait_for_boundary: bool = False) -> None:
         with self._changed:
             worker = self._worker
             if worker is None:
@@ -139,7 +153,8 @@ class Scheduler:
             if self._active is not None:
                 self._active.context.pause_signal.set()
             self._changed.notify_all()
-        worker.join(self.timeout)
+        # CLI 退出前必须保持调度锁直到工作线程停止，不能在慢动作尚未确认时交给新进程。
+        worker.join(None if wait_for_boundary else self.timeout)
         if worker.is_alive():
             raise TimeoutError("Executor has not confirmed shutdown")
         with self._changed:

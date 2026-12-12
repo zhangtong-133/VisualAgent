@@ -10,7 +10,7 @@ from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
 
 from .recovery import Recovery
 from .scheduler import Scheduler
-from .task_manager import TaskManager
+from .task_manager import TaskManager, require_task
 
 
 class AgentRuntime:
@@ -34,8 +34,8 @@ class AgentRuntime:
     def start(self) -> None:
         self._scheduler.start()
 
-    def shutdown(self) -> None:
-        self._scheduler.shutdown()
+    def shutdown(self, *, wait_for_boundary: bool = False) -> None:
+        self._scheduler.shutdown(wait_for_boundary=wait_for_boundary)
 
     def submit(self, task: AgentTask, steps: Sequence[ActionSpec] | None = None) -> UUID:
         return self._scheduler.submit(task, steps)
@@ -43,6 +43,11 @@ class AgentRuntime:
     def get_task(self, task_id: UUID) -> AgentTask | None:
         with self._work() as work:
             return work.tasks.get(task_id)
+
+    def task_snapshot(self, task_id: UUID) -> tuple[AgentTask, list[AgentAction]]:
+        """在同一事务读取任务和动作，避免查询跨越一次状态转换。"""
+        with self._work() as work:
+            return require_task(work, task_id), work.actions.list_by_task(task_id)
 
     def list_tasks(self) -> list[AgentTask]:
         with self._work() as work:
@@ -64,6 +69,9 @@ class AgentRuntime:
 
     def cancel(self, task_id: UUID) -> None:
         self._scheduler.cancel(task_id)
+
+    def wait_for_dispatch(self) -> None:
+        self._scheduler.wait_for_dispatch()
 
     def wait_until_idle(self, timeout: float | None = None) -> None:
         """等待队列清空且当前动作已持久化，暂停和待核实任务不占用队列。"""

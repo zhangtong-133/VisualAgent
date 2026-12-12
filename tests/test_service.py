@@ -1,0 +1,45 @@
+import unittest
+from unittest.mock import Mock
+from uuid import uuid4
+
+from visual_agent.application.service import AgentService
+from visual_agent.domain.transitions import InvalidTransition
+from visual_agent.runtime.runtime import AgentRuntime
+
+
+class AgentServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.runtime = Mock(spec=AgentRuntime)
+        self.service = AgentService(self.runtime)
+
+    def test_invalid_request_never_starts_recovery(self):
+        for goal, request_id, delay in (
+            ([], None, 0), ({"n": float("nan")}, None, 0), ({"text": "\ud800"}, None, 0),
+            ({}, " ", 0), ({}, None, -1), ({}, None, False),
+        ):
+            with self.subTest(goal=goal, request_id=request_id, delay=delay):
+                with self.assertRaises(ValueError):
+                    self.service.create(goal, request_id, delay)
+        self.runtime.start.assert_not_called()
+        self.runtime.submit.assert_not_called()
+
+    def test_last_refers_to_the_id_returned_for_duplicate_requests(self):
+        original_id = uuid4()
+        self.runtime.submit.return_value = original_id
+        interactive = AgentService(self.runtime, interactive=True)
+        with self.assertRaises(ValueError):
+            interactive.resolve_id("last")
+        with unittest.mock.patch.object(interactive, "describe") as describe:
+            interactive.create({}, "existing", 0)
+            describe.assert_called_once_with(original_id)
+        self.assertEqual(interactive.resolve_id("last"), original_id)
+        self.runtime.wait_for_dispatch.assert_called_once()
+        self.runtime.wait_until_idle.assert_not_called()
+        self.runtime.start.assert_not_called()
+
+    def test_illegal_resume_does_not_start_other_tasks(self):
+        self.runtime.get_task.return_value.status = "SUCCEEDED"
+        with self.assertRaises(InvalidTransition):
+            self.service.control("resume", uuid4())
+        self.runtime.start.assert_not_called()
+        self.runtime.resume.assert_not_called()

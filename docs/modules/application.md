@@ -4,35 +4,17 @@
 
 应用层解析命令行参数，校验请求，调用应用服务并输出任务状态、事件和运行结果。应用服务通过 [AgentRuntime 接口](ports.md#agentruntime) 发起操作。任务状态由[领域规则](domain.md)约束，数据库访问与动作执行由 [Runtime](runtime.md) 协调。
 
-## V1.0 命令设计
+## 命令与输出
 
-以下命令是目标接口。当前可用命令见 [README](../../README.md)。
+`visual-agent [--db 路径] [--log] <命令>` 默认使用 `data/agent.db`。结果按行输出 JSON，`--log` 将执行日志写入标准错误流。完整示例见 [README](../../README.md#运行模拟任务)。
 
-```bash
-# 创建任务
-visual-agent task create --type demo --goal '{"target":"demo"}'
+| 命令 | 行为 |
+| --- | --- |
+| `task create --type demo [--goal JSON] [--request-id ID] [--delay-ms N]` | 提交三步任务。目标须为 JSON 对象，每步可增加模拟耗时。省略请求 ID 时自动生成，重复 ID 返回原任务 |
+| `task list`、`task status ID`、`task events ID` | 列出任务、查看任务及动作、按顺序查询事件 |
+| `task pause ID`、`task resume ID`、`task cancel ID` | 按[调度约定](runtime.md#调度与控制约定)控制任务 |
+| `runtime start`、`runtime status` | 启动交互会话、查看 CLI 运行状态与任务计数 |
 
-# 查询任务
-visual-agent task status <task_id>
+单次创建和恢复命令等待调度空闲。会话内用 `last` 引用最近提交的任务，`runtime wait` 等待空闲，`exit` 等当前步骤结束后退出。每个数据库仅允许一个 CLI 调度进程，运行期间请在该会话内控制任务。其他进程可查询，不触发恢复。
 
-# 列出任务
-visual-agent task list
-
-# 暂停任务
-visual-agent task pause <task_id>
-
-# 恢复任务
-visual-agent task resume <task_id>
-
-# 取消任务
-visual-agent task cancel <task_id>
-
-# 查看任务事件
-visual-agent task events <task_id>
-
-# 启动 Runtime
-visual-agent runtime start
-
-# 查看系统状态
-visual-agent runtime status
-```
+退出码为 0（命令成功）、1（运行错误）、2（参数错误）、3（任务不存在）、4（非法状态或数据库已由其他会话调度）。任务结果以 `status` 为准。
