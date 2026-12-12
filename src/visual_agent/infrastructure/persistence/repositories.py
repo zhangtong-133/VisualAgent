@@ -15,6 +15,8 @@ from visual_agent.domain.transitions import (
 from visual_agent.ports.repositories import VersionConflict
 from visual_agent.ports.unit_of_work import Clock, IDGenerator
 
+_JSON_FIELDS = {"goal", "input", "output", "payload"}
+
 
 def _encode(entity: AgentTask | AgentAction | AgentEvent) -> dict:
     """将领域值转换为 SQLite 参数。拒绝缺少时区的时间，避免误用本机时区。"""
@@ -22,14 +24,14 @@ def _encode(entity: AgentTask | AgentAction | AgentEvent) -> dict:
     for field in fields(entity):
         name = field.name
         value = getattr(entity, name)
-        if isinstance(value, UUID):
+        if name in _JSON_FIELDS and value is not None:
+            value = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        elif isinstance(value, UUID):
             value = str(value)
         elif isinstance(value, datetime):
             if value.utcoffset() is None:
                 raise ValueError(f"{name} requires a timezone")
             value = value.astimezone(UTC).isoformat()
-        elif name in ("goal", "input", "output", "payload") and value is not None:
-            value = json.dumps(value, ensure_ascii=False, allow_nan=False)
         values[name] = value
     return values
 
@@ -43,7 +45,7 @@ def _decode(row: sqlite3.Row) -> dict:
             values[name] = UUID(value)
         elif name.endswith("_at"):
             values[name] = datetime.fromisoformat(value)
-        elif name in ("goal", "input", "output", "payload"):
+        elif name in _JSON_FIELDS:
             values[name] = json.loads(value)
     return values
 
@@ -227,7 +229,8 @@ class SQLiteActionRepository:
         starting = action.status == ActionState.RUNNING
         # 启动时传入的是新尝试次数，回写结果时则必须匹配当前次数。
         # 这样上一次尝试迟到的结果就无法覆盖新尝试。
-        if previous is None or previous.attempt != action.attempt - int(starting):
+        expected_attempt = action.attempt - 1 if starting else action.attempt
+        if previous is None or previous.attempt != expected_attempt:
             raise VersionConflict(f"Stale action snapshot: {action.action_id}")
         if starting:
             parent = self.db.execute(

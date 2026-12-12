@@ -60,6 +60,8 @@ class ActionExecutor(Protocol):
 
 [Runtime](runtime.md#executioncontext) 构造 ExecutionContext 并调用执行器。执行器用 ActionResult 报告成功、已确认失败、已取消或结果未知。只有确定失败时才使用 retryable 判断重试资格。执行器可在安全边界检查取消和暂停信号，控制请求由调用线程发起。
 
+步骤的最大尝试次数必须是正整数。执行器的输出须能序列化为 UTF-8 JSON，错误码和错误信息须为字符串或空值。若结果格式无效，Runtime 保留运行中的动作，将任务转入 `RECOVERING`，记录 `INVALID_RESULT`，继续调度其他任务。
+
 后续可以扩展 `verify()` 或 `query_status()` 能力，用于确认外部动作是否已经生效。
 
 ## AgentRuntime

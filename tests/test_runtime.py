@@ -5,11 +5,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock
+from unittest.mock import patch
 from uuid import uuid4
 
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import ActionState, AgentTask, TaskState
 from visual_agent.domain.transitions import InvalidTransition
+from visual_agent.infrastructure.persistence.repositories import SQLiteActionRepository
 from visual_agent.ports.executors import ActionResult, ActionSpec, Outcome
 
 
@@ -117,6 +119,32 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.executor.calls, [(first, 1), (first, 2)])
         self.assertEqual(self.event_types(first).count("TaskQueued"), 1)
         self.assertEqual(len(self.runtime.list_tasks()), 1)
+
+    def test_each_dispatch_loads_the_plan_once(self):
+        self.executor.release.set()
+        steps = [ActionSpec("observe") for _ in range(12)]
+        with patch.object(
+            SQLiteActionRepository, "list_by_task", autospec=True,
+            side_effect=SQLiteActionRepository.list_by_task,
+        ) as load_plan:
+            task_id = self.runtime.submit(new_task("many"), steps)
+            self.runtime.wait_until_idle(5)
+            self.assertEqual(load_plan.call_count, 1)
+        self.assertEqual(self.executor.calls, [(task_id, n) for n in range(1, 13)])
+
+    def test_invalid_output_is_isolated_to_the_current_task(self):
+        # 首个动作可能已经生效。输出无法持久化时保留执行意图，禁止重试。
+        invalid = ActionResult(Outcome.SUCCEEDED, output={"score": float("nan")})
+        valid = ActionResult(Outcome.SUCCEEDED, output={"score": 1})
+        with patch.object(self.executor, "execute", side_effect=[invalid, valid]):
+            first = self.runtime.submit(new_task("invalid"), STEPS)
+            second = self.runtime.submit(new_task("valid"))
+            self.runtime.wait_until_idle(3)
+        task = self.runtime.get_task(first)
+        self.assertEqual((task.status, task.error_code), (TaskState.RECOVERING, "INVALID_RESULT"))
+        self.assertEqual(self.event_types(first)[-1], "TaskRecovering")
+        self.assertEqual(self.runtime.list_actions(first)[0].status, ActionState.RUNNING)
+        self.assertEqual(self.runtime.get_task(second).status, TaskState.SUCCEEDED)
 
     def control_during_execution(self, command, signal):
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -230,6 +258,11 @@ class RuntimeTests(unittest.TestCase):
             self.executor.release.set()
             runtime.shutdown()
 
+    def test_control_timeout_must_be_finite_and_positive(self):
+        for timeout in (0, -1, float("nan"), float("inf")):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                build_runtime(self.executor, self.path, control_timeout=timeout)
+
     def test_exception_is_uncertain_and_never_replayed_on_restart(self):
         self.executor.result = RuntimeError("lost response")
         self.executor.release.set()
@@ -283,6 +316,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.get_task(task_id).status, TaskState.FAILED)
         self.assertEqual(self.runtime.list_actions(task_id)[0].attempt, 2)
         self.assertEqual(self.event_types(task_id).count("ActionRetryScheduled"), 1)
+
+    def test_successful_retry_finishes_before_next_step(self):
+        steps = [ActionSpec("observe", max_attempts=2), ActionSpec("move")]
+        failed = ActionResult(Outcome.FAILED, retryable=True)
+        success = ActionResult(Outcome.SUCCEEDED)
+        with patch.object(self.executor, "execute", side_effect=[failed, success, success]) as execute:
+            task_id = self.runtime.submit(new_task("retry-then-move"), steps)
+            self.runtime.wait_until_idle(3)
+        calls = [call.args[0] for call in execute.call_args_list]
+        self.assertEqual([(a.sequence, a.attempt) for a in calls], [(1, 1), (1, 2), (2, 1)])
+        self.assertEqual(calls[0].action_id, calls[1].action_id)
+        self.assertEqual(self.runtime.get_task(task_id).status, TaskState.SUCCEEDED)
 
     def test_unsupported_action_and_invalid_commands(self):
         with self.assertRaises(ValueError):

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from visual_agent.domain.models import AgentAction, AgentEvent, AgentTask, ActionState, TaskState
+from visual_agent.ports.executors import ActionSpec
 
 
 class ModelTests(unittest.TestCase):
@@ -28,6 +29,16 @@ class ModelTests(unittest.TestCase):
         for changes in [{"attempt": -1}, {"max_attempts": 0}, {"attempt": 2}]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(self.action, **changes)
+
+    def test_attempt_counts_must_be_integers_for_specs_and_snapshots(self):
+        for value in (True, 1.5, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    ActionSpec("observe", max_attempts=value)
+                with self.assertRaises(ValueError):
+                    replace(self.action, max_attempts=value)
+                with self.assertRaises(ValueError):
+                    replace(self.action, attempt=value)
 
     def test_events_can_refer_to_task_or_action(self):
         event = AgentEvent(event_id=uuid4(), task_id=self.task.task_id,

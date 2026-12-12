@@ -1,5 +1,6 @@
 """同步执行器协议。运行时信号仅在当前执行尝试内有效。"""
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -7,7 +8,7 @@ from threading import Event
 from typing import Protocol
 from uuid import UUID
 
-from visual_agent.domain.models import AgentAction, JsonObject, JsonValue
+from visual_agent.domain.models import AgentAction, JsonObject, JsonValue, validate_attempt_budget
 from visual_agent.domain.transitions import RetryPolicy
 
 
@@ -20,8 +21,9 @@ class ActionSpec:
     max_attempts: int = 1
 
     def __post_init__(self) -> None:
-        if not self.action_type.strip() or self.max_attempts < 1:
-            raise ValueError("An action needs a type and a positive attempt budget")
+        if not self.action_type.strip():
+            raise ValueError("An action needs a type")
+        validate_attempt_budget(self.max_attempts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,17 @@ class ActionResult:
     error_code: str | None = None
     error_message: str | None = None
     retryable: bool = False
+
+    def validate(self) -> None:
+        """在执行器边界检查返回值，避免非法输出进入结果事务。"""
+        if not isinstance(self.outcome, Outcome) or not isinstance(self.retryable, bool):
+            raise TypeError("Invalid outcome or retry flag")
+        for message in (self.error_code, self.error_message):
+            if message is not None and not isinstance(message, str):
+                raise TypeError("Error details must be strings")
+        # Python 的浮点数允许 NaN 和无穷值，标准 JSON 无法表示它们。
+        fields = (self.output, self.error_code, self.error_message)
+        json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
 class ActionExecutor(Protocol):

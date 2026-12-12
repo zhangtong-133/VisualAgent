@@ -1,7 +1,9 @@
 """协调任务、动作和事件的事务边界。执行器调用始终位于两个事务之间。"""
 
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from visual_agent.domain.models import ActionState, AgentAction, AgentTask, TaskState
@@ -14,10 +16,54 @@ from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
 
 @dataclass(frozen=True, slots=True)
 class Attempt:
+    """单次执行及本次调度尚未开始的步骤。只有工作线程会消费队列。"""
+
     task: AgentTask
     action: AgentAction
     context: ExecutionContext
-    last_step: bool
+    remaining: deque[AgentAction]
+
+    def _action_state(self, result: ActionResult, cancelled: bool) -> ActionState:
+        if result.outcome == Outcome.SUCCEEDED:
+            return ActionState.SUCCEEDED
+        if result.outcome == Outcome.CANCELLED:
+            return ActionState.CANCELLED
+        if result.outcome == Outcome.FAILED:
+            return self.context.retry_policy.after_failure(
+                self.action, retryable=result.retryable and not cancelled,
+            )
+        # 无法确认的动作保留执行意图，等待恢复流程核实。
+        return ActionState.RUNNING
+
+    def resolve(self, result: ActionResult, now: datetime) -> tuple[AgentAction, AgentTask]:
+        """先确认外部动作的结果，再决定任务是否继续。未知结果优先于控制请求。"""
+        cancelled = self.context.cancellation_signal.is_set()
+        target = self._action_state(result, cancelled)
+        if target == ActionState.RUNNING:
+            recovering = mark_uncertain(
+                self.task, self.action, now,
+                error_code=result.error_code, error_message=result.error_message,
+            )
+            return self.action, recovering
+        action = transition_action(
+            self.action, target, now, output=result.output,
+            error_code=result.error_code, error_message=result.error_message,
+        )
+        # 取消不能抹去已确认的动作效果。最后一步已完成时，暂停也不能阻止任务结束。
+        if cancelled or target == ActionState.CANCELLED:
+            task = transition_task(self.task, TaskState.CANCELLED, now)
+        elif target == ActionState.FAILED:
+            task = transition_task(
+                self.task, TaskState.FAILED, now,
+                error_code=result.error_code, error_message=result.error_message,
+            )
+        elif target == ActionState.SUCCEEDED and not self.remaining:
+            task = transition_task(self.task, TaskState.SUCCEEDED, now)
+        elif self.context.pause_signal.is_set():
+            task = transition_task(self.task, TaskState.PAUSED, now)
+        else:
+            task = self.task
+        return action, task
 
 
 def require_task(work: UnitOfWork, task_id: UUID) -> AgentTask:
@@ -33,6 +79,17 @@ class TaskManager:
         self.clock = clock
         self.ids = ids
 
+    def queued_ids(self) -> list[UUID]:
+        with self.work() as work:
+            return [
+                task.task_id for task in work.tasks.list_recoverable()
+                if task.status == TaskState.QUEUED
+            ]
+
+    def status(self, task_id: UUID) -> TaskState:
+        with self.work() as work:
+            return require_task(work, task_id).status
+
     def submit(self, task: AgentTask, steps: Sequence[ActionSpec] | None) -> tuple[UUID, bool]:
         """返回任务 ID 和是否需要入队。重复请求不再生成动作或生命周期事件。"""
         with self.work() as work:
@@ -46,11 +103,16 @@ class TaskManager:
             work.tasks.create(task)
             now = self.clock.now()
             for sequence, step in enumerate(steps, start=1):
-                work.actions.create(AgentAction(
-                    task_id=task.task_id, action_id=self.ids.new_id(),
-                    action_type=step.action_type, input=step.input, sequence=sequence,
-                    max_attempts=step.max_attempts, created_at=now,
-                ))
+                action = AgentAction(
+                    task_id=task.task_id,
+                    action_id=self.ids.new_id(),
+                    action_type=step.action_type,
+                    input=step.input,
+                    sequence=sequence,
+                    max_attempts=step.max_attempts,
+                    created_at=now,
+                )
+                work.actions.create(action)
             work.tasks.update(transition_task(task, TaskState.QUEUED, now))
             work.commit()
             return task.task_id, True
@@ -66,83 +128,60 @@ class TaskManager:
             work.commit()
 
     def begin(self, task_id: UUID) -> Attempt | None:
-        """启动或恢复时只选择首个未完成步骤，绝不重放结果未明的动作。"""
+        """领取和恢复时各读取一次计划。暂停后丢弃内存队列，以持久化快照为准。"""
         with self.work() as work:
             task = require_task(work, task_id)
+            if task.status not in (TaskState.QUEUED, TaskState.PAUSED):
+                return None
+
             now = self.clock.now()
-            if task.status in (TaskState.QUEUED, TaskState.PAUSED):
-                task = transition_task(task, TaskState.RUNNING, now)
-                work.tasks.update(task)
-            if task.status != TaskState.RUNNING:
-                return None
-
+            task = transition_task(task, TaskState.RUNNING, now)
+            work.tasks.update(task)
             actions = work.actions.list_by_task(task_id)
-            pending = next((a for a in actions if a.status != ActionState.SUCCEEDED), None)
-            if pending is None:
+            remaining = deque(action for action in actions if action.status != ActionState.SUCCEEDED)
+
+            attempt = None
+            if not actions:
                 # 旧版仓储可能只保存了任务。缺少步骤时不能假定任务已完成。
-                if actions:
-                    work.tasks.update(transition_task(task, TaskState.SUCCEEDED, now))
-                else:
-                    work.tasks.update(transition_task(
-                        task, TaskState.FAILED, now, error_code="MISSING_ACTIONS",
-                    ))
-                work.commit()
-                return None
-            if pending.status not in (ActionState.CREATED, ActionState.RETRY_PENDING):
-                work.tasks.update(transition_task(task, TaskState.RECOVERING, now))
-                work.commit()
-                return None
-
-            running = transition_action(pending, ActionState.RUNNING, now)
-            work.actions.update(running)
-            work.commit()
-            context = ExecutionContext(task_id, running.action_id)
-            return Attempt(task, running, context, pending == actions[-1])
-
-    def finish(self, attempt: Attempt, result: ActionResult) -> bool:
-        """原子保存动作和任务的结果。只有仍可继续执行时才返回 True。"""
-        task, action, context = attempt.task, attempt.action, attempt.context
-        now = self.clock.now()
-        with self.work() as work:
-            if result.outcome == Outcome.UNKNOWN:
-                # 即使同时收到取消请求，也要先核实外部效果。
-                work.tasks.update(mark_uncertain(
-                    task, action, now,
-                    error_code=result.error_code, error_message=result.error_message,
-                ))
-                work.commit()
-                return False
-
-            cancelled = context.cancellation_signal.is_set()
-            if result.outcome == Outcome.FAILED:
-                target = context.retry_policy.after_failure(
-                    action, retryable=result.retryable and not cancelled,
-                )
-            elif result.outcome == Outcome.CANCELLED:
-                target = ActionState.CANCELLED
-            else:
-                target = ActionState.SUCCEEDED
-
-            work.actions.update(transition_action(
-                action, target, now, output=result.output,
-                error_code=result.error_code, error_message=result.error_message,
-            ))
-            if cancelled or target == ActionState.CANCELLED:
-                state = TaskState.CANCELLED
-            elif target == ActionState.FAILED:
-                state = TaskState.FAILED
-            elif target == ActionState.SUCCEEDED and attempt.last_step:
-                state = TaskState.SUCCEEDED
-            elif context.pause_signal.is_set():
-                state = TaskState.PAUSED
-            else:
-                state = TaskState.RUNNING
-
-            if state != TaskState.RUNNING:
                 work.tasks.update(transition_task(
-                    task, state, now,
-                    error_code=result.error_code if state == TaskState.FAILED else None,
-                    error_message=result.error_message if state == TaskState.FAILED else None,
+                    task, TaskState.FAILED, now, error_code="MISSING_ACTIONS",
                 ))
+            elif not remaining:
+                work.tasks.update(transition_task(task, TaskState.SUCCEEDED, now))
+            else:
+                attempt = self._start_next(work, task, remaining)
             work.commit()
-            return state == TaskState.RUNNING
+            return attempt
+
+    def _start_next(
+        self, work: UnitOfWork, task: AgentTask, remaining: deque[AgentAction],
+    ) -> Attempt | None:
+        pending = remaining.popleft()
+        now = self.clock.now()
+        if pending.status not in (ActionState.CREATED, ActionState.RETRY_PENDING):
+            work.tasks.update(transition_task(task, TaskState.RECOVERING, now))
+            return None
+
+        running = transition_action(pending, ActionState.RUNNING, now)
+        work.actions.update(running)
+        return Attempt(task, running, ExecutionContext(task.task_id, running.action_id), remaining)
+
+    def finish(self, attempt: Attempt, result: ActionResult) -> Attempt | None:
+        """先提交本次结果，再单独保存下一步的执行意图。"""
+        action, task = attempt.resolve(result, self.clock.now())
+        with self.work() as work:
+            # 结果未知时动作仍为 RUNNING，只保存任务的恢复状态。
+            if action.status != ActionState.RUNNING:
+                work.actions.update(action)
+            if task.status != TaskState.RUNNING:
+                work.tasks.update(task)
+            work.commit()
+
+        if task.status != TaskState.RUNNING:
+            return None
+        if action.status == ActionState.RETRY_PENDING:
+            attempt.remaining.appendleft(action)
+        with self.work() as work:
+            following = self._start_next(work, task, attempt.remaining)
+            work.commit()
+            return following

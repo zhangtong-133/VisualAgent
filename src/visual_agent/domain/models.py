@@ -7,6 +7,14 @@ type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, J
 type JsonObject = dict[str, JsonValue]
 
 
+def validate_attempt_budget(max_attempts: int, attempt: int = 0) -> None:
+    """在提交和读取快照时使用同一规则，拒绝布尔值、浮点数和无穷大。"""
+    if type(max_attempts) is not int or type(attempt) is not int:
+        raise ValueError("Action attempt counts must be integers")
+    if max_attempts < 1 or not 0 <= attempt <= max_attempts:
+        raise ValueError("Invalid action attempt budget")
+
+
 class TaskState(StrEnum):
     CREATED = "CREATED"
     QUEUED = "QUEUED"
@@ -69,8 +77,7 @@ class AgentAction:
     error_message: str | None = None
 
     def __post_init__(self) -> None:
-        if self.max_attempts < 1 or not 0 <= self.attempt <= self.max_attempts:
-            raise ValueError("invalid action attempt budget")
+        validate_attempt_budget(self.max_attempts, self.attempt)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
