@@ -1,0 +1,27 @@
+"""生成可复现的测试场景，不依赖桌面、图片文件或网络。"""
+
+import cv2
+import numpy as np
+
+from .sources import Image
+
+
+def demo_images(*, rotated: bool = False) -> tuple[Image, Image]:
+    """640×360 的场景中放置一张 160×120 的识别卡，中心固定在 (400, 180)。"""
+    target = np.full((120, 160, 3), (238, 245, 249), dtype=np.uint8)
+    blue = (124, 63, 23)
+    cv2.rectangle(target, (0, 0), (159, 27), blue, -1)
+    cv2.putText(target, "STATION 07", (12, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+    # 固定种子生成分散的标记，让特征匹配能找到分布在不同位置的角点。
+    rng = np.random.default_rng(7)
+    for x, y in rng.integers((14, 40), (146, 106), size=(48, 2)):
+        cv2.circle(target, (int(x), int(y)), 3, blue, -1)
+
+    frame = np.full((360, 640, 3), (209, 221, 227), dtype=np.uint8)
+    frame[120:240, 320:480] = target
+    # 遮挡一角使最佳分数低于 1，可以通过调节阈值观察漏检。
+    cv2.rectangle(frame, (438, 194), (479, 239), (135, 166, 187), -1)
+    if rotated:
+        matrix = cv2.getRotationMatrix2D((400, 180), 20, 1.15)
+        frame = cv2.warpAffine(frame, matrix, (640, 360), borderMode=cv2.BORDER_REPLICATE)
+    return frame, target

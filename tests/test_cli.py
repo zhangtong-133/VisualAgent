@@ -48,6 +48,13 @@ class CliTests(unittest.TestCase):
         error = self.invoke("task", "status", str(uuid4()), code=3)
         self.assertIn("任务不存在", error.stderr)
 
+    def test_missing_vision_dependencies_return_install_hint(self):
+        errors = StringIO()
+        with patch.dict(sys.modules, {"cv2": None, "visual_agent.capabilities.perception.demo": None}):
+            with redirect_stderr(errors):
+                self.assertEqual(main(["vision", "demo"]), 1)
+        self.assertIn(".[vision]", errors.getvalue())
+
     def test_create_idempotently_then_query_task_actions_and_events(self):
         goal = {"target": "示例 目标", "options": {"visible": True}}
         args = ("task", "create", "--type", "demo", "--request-id", "demo-1")

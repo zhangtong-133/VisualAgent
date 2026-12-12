@@ -1,0 +1,151 @@
+"""用已知位置的合成画面检验识别，测试进程不接触真实桌面。"""
+
+import json
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, patch
+
+from visual_agent.application.cli import main
+
+if not find_spec("cv2") or not find_spec("numpy"):
+    raise unittest.SkipTest("需安装 vision 可选依赖才能运行视觉测试")
+
+import cv2
+import numpy as np
+
+from visual_agent.capabilities.perception.demo import demo_images
+from visual_agent.capabilities.perception.matching import observe
+from visual_agent.capabilities.perception.models import BoundingBox
+from visual_agent.capabilities.perception.sources import capture_screen, read_image
+
+
+class MatchingTests(unittest.TestCase):
+    def setUp(self):
+        self.frame, self.target = demo_images()
+
+    def test_partly_covered_target_and_threshold_boundary(self):
+        result = observe(self.frame, self.target)
+        self.assertEqual(result.frame_size, (640, 360))
+        self.assertEqual(result.box, BoundingBox(320, 120, 160, 120))
+        self.assertTrue(0.9 < result.score < 1)
+        self.assertTrue(observe(self.frame, self.target, threshold=result.score).found)
+        miss = observe(self.frame, self.target, threshold=1)
+        self.assertEqual((miss.found, miss.box, miss.reason), (False, None, "below_threshold"))
+
+    def test_no_match_or_target_larger_than_scene(self):
+        blank = np.zeros_like(self.frame)
+        self.assertFalse(observe(blank, self.target).found)
+        self.assertEqual(observe(self.target, self.frame).reason, "template_too_large")
+
+    def test_invalid_pixels_and_options_are_rejected(self):
+        for target in (self.target[:, :, 0], self.target[:0], self.target.astype(float),
+                       np.full_like(self.target, (45, 100, 200))):
+            with self.assertRaises(ValueError):
+                observe(self.frame, target)
+        for value in (-0.1, 1.1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                observe(self.frame, self.target, threshold=value)
+        with self.assertRaises(ValueError):
+            observe(self.frame, self.target, method="unknown")
+
+    def test_orb_locates_rotated_scaled_target(self):
+        frame, target = demo_images(rotated=True)
+        self.assertFalse(observe(frame, target).found)
+        result = observe(frame, target, method="orb")
+        self.assertTrue(result.found, result)
+        self.assertGreaterEqual(result.inliers, 8)
+        self.assertEqual(result.score, result.inliers / result.matches)
+        # 特征定位允许几像素误差，不绑定某一版 OpenCV 的具体角点数量。
+        box = result.box
+        self.assertAlmostEqual(box.x + box.width / 2, 400, delta=4)
+        self.assertAlmostEqual(box.y + box.height / 2, 180, delta=4)
+        self.assertAlmostEqual(box.width, 220, delta=8)
+        self.assertAlmostEqual(box.height, 193, delta=8)
+
+    def test_low_threshold_cannot_replace_feature_evidence(self):
+        for frame in (np.zeros_like(self.frame), self.frame[:1, :1]):
+            result = observe(frame, self.target, method="orb", threshold=0)
+            self.assertFalse(result.found)
+            self.assertEqual(result.reason, "insufficient_features")
+        noise = np.random.default_rng(4).integers(0, 256, self.frame.shape, dtype=np.uint8)
+        self.assertFalse(observe(noise, self.target, method="orb", threshold=0).found)
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.driver = MagicMock()
+        self.enterContext(patch.dict(sys.modules, {"dxcam": self.driver}))
+        self.enterContext(patch("visual_agent.capabilities.perception.sources.sleep"))
+        self.camera = self.driver.create.return_value
+        self.grab = self.camera.__enter__.return_value.grab
+
+    def test_retries_empty_frame_then_releases_camera(self):
+        frame, _ = demo_images()
+        self.grab.side_effect = [None, frame]
+        self.assertIs(capture_screen(), frame)
+        self.driver.create.assert_called_once_with(output_color="BGR")
+        self.assertEqual(self.grab.call_count, 2)
+        self.camera.__exit__.assert_called_once()
+
+    def test_no_frame_and_driver_errors_are_not_misses(self):
+        self.grab.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "未返回画面"):
+            capture_screen()
+        self.grab.side_effect = OSError("拒绝访问")
+        with self.assertRaisesRegex(RuntimeError, "拒绝访问"):
+            capture_screen()
+        self.assertEqual(self.camera.__exit__.call_count, 2)
+
+
+class VisionCommandTests(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.db = directory / "unused.db"
+        self.image = directory / "测试 画面.png"
+        self.template = directory / "识别卡.png"
+        self.frame, target = demo_images()
+        self.image.write_bytes(cv2.imencode(".png", self.frame)[1].tobytes())
+        self.template.write_bytes(cv2.imencode(".png", target)[1].tobytes())
+        self.capture = self.enterContext(patch("visual_agent.capabilities.perception.sources.capture_screen"))
+        self.capture.return_value = self.frame
+
+    def query(self, *args):
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(["--db", str(self.db), "vision", *args]), 0)
+        self.assertFalse(self.db.exists())
+        return json.loads(output.getvalue())
+
+    def test_demo_and_file_input_do_not_capture_screen(self):
+        demo = self.query("demo", "--rotated", "--method", "orb")
+        self.assertTrue(demo["found"])
+        result = self.query("match", "--template", str(self.template), "--image", str(self.image))
+        self.assertEqual(result["target"], self.template.name)
+        self.assertEqual(result["box"], {"x": 320, "y": 120, "width": 160, "height": 120})
+        self.assertEqual(result["frame_size"], [640, 360])
+        self.capture.assert_not_called()
+
+    def test_screen_miss_is_a_successful_observation(self):
+        result = self.query("match", "--template", str(self.template), "--screen", "--threshold", "1")
+        self.assertFalse(result["found"])
+        self.assertIsNone(result["box"])
+        self.capture.assert_called_once_with()
+
+    def test_validate_arguments_and_template_before_capture(self):
+        args = ["vision", "match", "--template", str(self.template)]
+        for extra in ([], ["--screen", "--image", str(self.image)], ["--screen", "--threshold", "nan"]):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                main([*args, *extra])
+            self.assertEqual(error.exception.code, 2)
+        self.template.write_bytes(b"invalid")
+        with redirect_stderr(StringIO()):
+            self.assertEqual(main([*args, "--screen"]), 2)
+        self.capture.assert_not_called()
+        self.image.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            read_image(self.image)

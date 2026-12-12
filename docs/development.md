@@ -6,7 +6,7 @@
 
 V1.0 的交付目标是让用户通过 CLI 提交一个多步 demo 任务，观察 Mock 执行过程，暂停、恢复或取消任务，并在进程重启后查到完整的状态和事件。若执行结果无法确认，Runtime 应保留待核实状态，避免重复执行。
 
-M0.1 至 M0.6 已完成。当前范围为单 Runtime、SQLite 和模拟执行器，支持 [CLI 演示](../README.md#运行模拟任务)和 Python 调用。后续能力见[版本规划](#后续架构演进规划)。
+M0.1 至 M0.6 已完成。单 Runtime、SQLite 和模拟执行器支持 [CLI 演示](../README.md#运行模拟任务)和 Python 调用。视觉感知已独立接入，见[版本规划](#后续架构演进规划)。
 
 | 阶段 | 交付结果 |
 | --- | --- |
@@ -123,21 +123,7 @@ feat(domain): 区分动作尝试失败与最终失败
 
 ### V1.1：视觉感知能力
 
-引入：
-
-- DXcam：Windows 屏幕采集。
-- OpenCV：图像处理。
-- 模板匹配和特征匹配。
-- 统一 Observation 模型。
-
-新增模块：
-
-```text
-capabilities/
-└── perception/
-```
-
-目标：将屏幕画面转化为结构化环境状态。
+已完成。[视觉感知模块](modules/perception.md)支持本地图片和 DXcam 单帧采集，通过 OpenCV 模板匹配或 ORB 特征匹配输出统一的 `Observation`。[视觉测试](../tests/test_perception.py)覆盖定位、未命中、采集异常与命令行输入。
 
 ### V1.2：定位与路径规划
 

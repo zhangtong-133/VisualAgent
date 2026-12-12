@@ -13,6 +13,20 @@ py -3.12 -m venv .venv
 $agent = '.\.venv\Scripts\visual-agent.exe'
 ```
 
+## 视觉感知
+
+安装可选依赖后，先用同一张识别卡比较两种方法。第二条演示会旋转并放大卡片，第三条切换到 ORB 特征匹配。
+
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[vision]"
+& $agent vision demo
+& $agent vision demo --rotated
+& $agent vision demo --rotated --method orb
+& $agent vision match --template .\target.png --image .\scene.png
+```
+
+最后一条使用自备的目标图和场景图。仅当把 `--image .\scene.png` 换成 `--screen` 时才采集主屏一帧。命令输出 JSON，不保存截图或操作桌面。如何选择算法和设置阈值见[视觉感知模块](docs/modules/perception.md)。
+
 ## 运行模拟任务
 
 **创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。相同 `--request-id` 返回同一任务。
@@ -50,5 +64,6 @@ exit
 | [`runtime`](docs/modules/runtime.md) | 串行调度、任务控制、状态查询与[重启恢复](docs/modules/runtime.md#恢复策略) |
 | [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
 | [`adapters`](docs/modules/adapters.md) | 模拟动作执行器与三步演示任务 |
+| [`capabilities/perception`](docs/modules/perception.md) | 单帧采集、模板匹配与特征匹配 |
 
 省略数据库路径时，任务保存在 `data/agent.db`。存储示例见[创建任务并读取事件](docs/modules/infrastructure.md#创建任务并读取事件)。
