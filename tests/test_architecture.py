@@ -38,12 +38,20 @@ def allowed(layer: str, module: str) -> bool:
     if root == "visual_agent":
         target = rest.partition(".")[0]
         return target == layer or target in DEPENDENCIES[layer]
+    if root in {"sqlite3", "_sqlite3"}:
+        return layer == "infrastructure"
     if layer in {"domain", "ports", "runtime"}:
-        return root in sys.stdlib_module_names and root not in {"sqlite3", "_sqlite3"}
+        return root in sys.stdlib_module_names
     return True
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_sqlite_is_reserved_for_infrastructure_in_checked_layers(self):
+        for layer in DEPENDENCIES:
+            with self.subTest(layer=layer):
+                self.assertEqual(allowed(layer, "sqlite3.dbapi2"), layer == "infrastructure")
+                self.assertEqual(allowed(layer, "_sqlite3"), layer == "infrastructure")
+
     def test_layer_dependencies(self):
         violations = []
         for layer in DEPENDENCIES:
