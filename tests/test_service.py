@@ -37,6 +37,25 @@ class AgentServiceTests(unittest.TestCase):
         self.runtime.wait_until_idle.assert_not_called()
         self.runtime.start.assert_not_called()
 
+    def test_invalid_navigation_never_starts_recovery(self):
+        goal = {"rows": ["..."], "start": [0, 0], "target": [2, 0]}
+        for changes in (
+            {"rows": ["..", "."]}, {"start": [True, 0]}, {"target": [3, 0]},
+            {"max_steps": 0}, {"max_steps": True}, {"hidden": [[0, 0]]},
+            {"hidden": [[2, 0]]}, {"hidden": [1, 0]}, {"unexpected": 1},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.service.create({**goal, **changes}, None, 0, task_type="navigate")
+        self.runtime.start.assert_not_called()
+        self.runtime.submit.assert_not_called()
+
+    def test_missing_navigation_dependencies_do_not_dispatch_other_tasks(self):
+        with unittest.mock.patch("visual_agent.application.service.vision_available", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "vision"):
+                self.service.create({}, None, 0, task_type="navigate")
+        self.runtime.start.assert_not_called()
+        self.runtime.submit.assert_not_called()
+
     def test_illegal_resume_does_not_start_other_tasks(self):
         self.runtime.get_task.return_value.status = "SUCCEEDED"
         with self.assertRaises(InvalidTransition):

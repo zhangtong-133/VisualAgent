@@ -4,9 +4,10 @@ import argparse
 from pathlib import Path
 
 from visual_agent.capabilities.localization import GridMap, WorldModel, localize
+from visual_agent.capabilities.perception import VISION_INSTALL_HINT
 from visual_agent.capabilities.planning import plan_route
 
-from .vision import VISION_INSTALL_HINT, add_image_source, add_matching_options, observe_files
+from .vision import add_image_source, add_matching_options, observe_files
 
 
 def configure_plan(parser: argparse.ArgumentParser) -> None:

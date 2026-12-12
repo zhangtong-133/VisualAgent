@@ -27,9 +27,16 @@ def demo_images(*, rotated: bool = False) -> tuple[Image, Image]:
     return frame, target
 
 
-def navigation_images(rows: tuple[str, ...]) -> tuple[Image, Image, Image]:
-    """生成演示地图及两张标记模板。首行两端分别放置圆形和十字。"""
-    side = 40
+def navigation_images(
+    rows: tuple[str, ...], *, position: tuple[int, int] = (0, 0),
+    destination: tuple[int, int] | None = None, side: int = 40,
+) -> tuple[Image, Image, Image]:
+    """生成地图和两个独立标记。到达时同格并排显示，避免一个标记盖住另一个。"""
+    if destination is None:
+        destination = (len(rows[0]) - 1, 0)
+    arrived = position == destination
+    if side < 24 or (arrived and side < 50):
+        raise ValueError("演示栅格容纳不下位置标记")
     frame = np.full((len(rows) * side, len(rows[0]) * side, 3), 240, dtype=np.uint8)
     for y, row in enumerate(rows):
         for x, tile in enumerate(row):
@@ -40,6 +47,8 @@ def navigation_images(rows: tuple[str, ...]) -> tuple[Image, Image, Image]:
     goal = start.copy()
     cv2.circle(start, (12, 12), 8, (175, 87, 20), -1)
     cv2.drawMarker(goal, (12, 12), (35, 70, 190), cv2.MARKER_CROSS, 18, 3)
-    frame[8:32, 8:32] = start
-    frame[8:32, -32:-8] = goal
+    for (x, y), marker, offset in ((position, start, -13), (destination, goal, 13)):
+        left = x * side + (side - 24) // 2 + (offset if arrived else 0)
+        top = y * side + (side - 24) // 2
+        frame[top:top + 24, left:left + 24] = marker
     return frame, start, goal

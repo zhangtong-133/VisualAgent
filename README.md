@@ -1,6 +1,6 @@
 # Visual Agent Runtime
 
-面向 Windows 10/11 x64 的桌面视觉自动化运行时。通过命令行或 Python 接口控制模拟任务，状态与事件保存在 SQLite 中。演示不会操作真实桌面。详见[架构总览](docs/visual-agent-architecture-v1.0.md)和[开发计划](docs/development.md)。
+面向 Windows 10/11 x64 的桌面视觉自动化运行时。支持模拟任务和受控栅格导航，状态与事件保存在 SQLite 中。演示不会操作真实桌面。详见[架构总览](docs/visual-agent-architecture-v1.0.md)和[开发计划](docs/development.md)。
 
 ## 本地运行
 
@@ -38,6 +38,17 @@ $agent = '.\.venv\Scripts\visual-agent.exe'
 
 使用自己的地图和标记时，运行 `plan vision --map grid.txt --image map.png --start-template self.png --goal-template goal.png`。画面范围见[定位说明](docs/modules/localization.md)。命令只返回路径，不执行移动。
 
+## 受控导航
+
+安装上方视觉依赖后，在内存地图中从 `(0, 0)` 前往 `(4, 0)`。第二步遇到隐藏障碍，位置不变。程序根据新画面验证结果、更新地图并绕行。
+
+```powershell
+$nav = & $agent task create --type navigate | ConvertFrom-Json
+$nav.actions | ForEach-Object { $_.output } | Format-Table before, requested, after, feedback, verified
+```
+
+默认应看到 `blocked`，最后一行是 `arrived`。自定义地图和重试规则见[导航适配器](docs/modules/adapters.md#受控导航)。
+
 ## 运行模拟任务
 
 **创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。相同 `--request-id` 返回同一任务。
@@ -74,7 +85,7 @@ exit
 | [`application`](docs/modules/application.md) | 应用服务、单次命令和交互会话 |
 | [`runtime`](docs/modules/runtime.md) | 串行调度、任务控制、状态查询与[重启恢复](docs/modules/runtime.md#恢复策略) |
 | [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
-| [`adapters`](docs/modules/adapters.md) | 模拟动作执行器与三步演示任务 |
+| [`adapters`](docs/modules/adapters.md) | 模拟动作执行器、栅格环境与导航验证 |
 | [`capabilities/perception`](docs/modules/perception.md) | 单帧采集、模板匹配与特征匹配 |
 | [`capabilities/localization`](docs/modules/localization.md) | 栅格地图、视觉定位与世界模型 |
 | [`capabilities/planning`](docs/modules/planning.md) | 四方向 A* 最短路径规划 |

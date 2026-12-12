@@ -10,7 +10,7 @@
 - **持久化：** SQLite
 - **执行模型：** 单 Runtime、单任务串行、同步接口
 
-Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模拟执行器验证任务调度和故障恢复。独立命令支持视觉感知、栅格定位和路径规划，真实动作控制留待后续版本接入。
+Visual Agent 是面向桌面视觉自动化的通用运行时。独立命令支持感知、定位和路径规划。导航任务在受控栅格环境中执行、验证和重新规划，暂不控制真实桌面。
 
 本文及各模块文档描述 V1.0 的目标设计。当前实现进度见 [README](../README.md)，阶段安排、工程结构、测试要求和后续版本规划见[开发与验收](development.md)。
 
@@ -23,7 +23,7 @@ Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模�
 | [Domain 领域层](modules/domain.md) | Task、Action、Event 的字段、状态机与重试规则 |
 | [Ports 接口层](modules/ports.md) | 仓储、工作单元、执行器与运行时的接口契约 |
 | [Infrastructure 基础设施](modules/infrastructure.md) | SQLite 表结构、事务、幂等、日志与系统服务 |
-| [Adapters 适配器](modules/adapters.md) | Mock 执行场景、结果判定与适配器扩展 |
+| [Adapters 适配器](modules/adapters.md) | 模拟执行、受控导航与动作核实 |
 | [Perception 视觉感知](modules/perception.md) | 单帧采集、目标匹配与观察结果 |
 | [Localization 定位](modules/localization.md) | 栅格地图、像素坐标转换与世界模型 |
 | [Planning 规划](modules/planning.md) | A* 搜索、路径代价与不可达原因 |
@@ -54,7 +54,7 @@ Visual Agent 是面向桌面视觉自动化的通用运行时。第一版用模�
 
 1. 用户通过 CLI 提交目标。应用服务校验请求并调用 AgentRuntime。
 2. TaskManager 根据领域规则创建任务并入队。Scheduler 按顺序调度动作。
-3. Runtime 先通过工作单元保存执行意图，再调用 ActionExecutor。第一版由 MockActionExecutor 模拟执行。
+3. Runtime 先通过工作单元保存执行意图，再调用 ActionExecutor。导航适配器根据画面验证结果提出下一步。
 4. Runtime 根据结果推进任务，将状态快照与事件写入同一事务。结果不确定时进入恢复流程，确认外部状态后再决定下一步。
 
 Domain 定义业务规则，Ports 定义协作接口。Runtime 依赖这两层，Infrastructure 和 Adapters 提供接口实现。

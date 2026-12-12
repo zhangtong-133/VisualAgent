@@ -8,7 +8,7 @@ from visual_agent.domain.models import AgentAction, JsonObject
 from visual_agent.ports.executors import ActionResult, ActionSpec, ExecutionContext, Outcome
 
 
-def _milliseconds(value: object, name: str) -> int:
+def milliseconds(value: object, name: str) -> int:
     if type(value) is not int or not 0 <= value <= TIMEOUT_MAX * 1000:
         raise ValueError(f"{name} 必须是平台允许的非负毫秒数")
     return value
@@ -16,7 +16,7 @@ def _milliseconds(value: object, name: str) -> int:
 
 def demo_steps(delay_ms: int = 0) -> tuple[ActionSpec, ...]:
     """移动首次失败，重试成功后继续验证。每次调用生成独立的输入。"""
-    delay = _milliseconds(delay_ms, "delay_ms")
+    delay = milliseconds(delay_ms, "delay_ms")
     timing: JsonObject = {"delay_ms": delay} if delay else {}
     return (
         ActionSpec("observe", timing.copy()),
@@ -73,10 +73,10 @@ class MockActionExecutor:
             if not isinstance(options, dict):
                 raise ValueError("Mock input must be a JSON object")
             planned = _planned_outcome(options, action.attempt)
-            delay = _milliseconds(options.get("delay_ms", 0), "delay_ms") / 1000
+            delay = milliseconds(options.get("delay_ms", 0), "delay_ms") / 1000
             timeout = float("inf")
             if "timeout_ms" in options:
-                timeout = _milliseconds(options["timeout_ms"], "timeout_ms") / 1000
+                timeout = milliseconds(options["timeout_ms"], "timeout_ms") / 1000
         except ValueError as error:
             return ActionResult(Outcome.FAILED, error_code="INVALID_MOCK_INPUT", error_message=str(error))
 

@@ -16,6 +16,7 @@ from uuid import uuid4
 from visual_agent.adapters.mock_executor import MockActionExecutor
 from visual_agent.application.cli import main
 from visual_agent.bootstrap import build_runtime
+from visual_agent.capabilities.perception import vision_available
 
 
 class CliTests(unittest.TestCase):
@@ -67,6 +68,19 @@ class CliTests(unittest.TestCase):
         path.write_text("..X..", encoding="utf-8")
         self.assertIn("地图", self.invoke(*args, code=2).stderr)
         self.assertFalse(self.path.exists())
+
+    @unittest.skipUnless(vision_available(), "需要视觉依赖")
+    def test_navigation_pause_and_resume_across_processes(self):
+        goal = {"rows": ["..."], "start": [0, 0], "target": [2, 0]}
+        command = f"task create --type navigate --delay-ms 400 --goal '{json.dumps(goal)}'"
+        _, _, paused = self.session(command, "task pause last", "exit")
+        self.assertEqual(paused["status"], "PAUSED")
+        first, pending = paused["actions"]
+        self.assertEqual(pending["input"]["start"], [1, 0])
+        resumed = self.query("task", "resume", paused["task_id"])
+        self.assertEqual(resumed["status"], "SUCCEEDED")
+        self.assertEqual(resumed["actions"][0], first)
+        self.assertEqual(resumed["actions"][1]["output"]["feedback"], "arrived")
 
     def test_create_idempotently_then_query_task_actions_and_events(self):
         goal = {"target": "示例 目标", "options": {"visible": True}}

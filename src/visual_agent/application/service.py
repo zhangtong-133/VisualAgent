@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from visual_agent.adapters.mock_executor import demo_steps
+from visual_agent.adapters.navigation import navigation_step
+from visual_agent.capabilities.perception import VISION_INSTALL_HINT, vision_available
 from visual_agent.domain.models import AgentEvent, AgentTask, JsonValue, TaskState
 from visual_agent.domain.transitions import InvalidTransition
 from visual_agent.runtime.runtime import AgentRuntime
@@ -18,7 +20,9 @@ class AgentService:
         self.interactive = interactive
         self.last_id: UUID | None = None
 
-    def create(self, goal: JsonValue, request_id: str | None, delay_ms: int) -> dict:
+    def create(
+        self, goal: JsonValue, request_id: str | None, delay_ms: int, *, task_type: str = "demo",
+    ) -> dict:
         if not isinstance(goal, dict):
             raise ValueError("目标必须是 JSON 对象")
         try:
@@ -26,11 +30,20 @@ class AgentService:
             json.dumps(goal, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (TypeError, ValueError, RecursionError) as error:
             raise ValueError("目标必须是有效的 UTF-8 JSON") from error
-        steps = demo_steps(delay_ms)
+        if task_type == "demo":
+            steps = demo_steps(delay_ms)
+        elif task_type == "navigate":
+            step = navigation_step(goal, delay_ms)
+            if not vision_available():
+                raise RuntimeError(VISION_INSTALL_HINT)
+            steps = (step,)
+            goal = {key: value for key, value in step.input.items() if key != "delay_ms"}
+        else:
+            raise ValueError("不支持的任务类型")
         now = datetime.now(UTC)
         task = AgentTask(
             task_id=uuid4(), request_id=str(uuid4()) if request_id is None else request_id,
-            task_type="demo", goal=goal, created_at=now, updated_at=now,
+            task_type=task_type, goal=goal, created_at=now, updated_at=now,
         )
         # 所有参数校验通过后才启动扫描，错误命令不应触发历史任务恢复。
         if not self.interactive:

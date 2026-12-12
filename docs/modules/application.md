@@ -10,7 +10,7 @@
 
 | 命令 | 行为 |
 | --- | --- |
-| `task create --type demo [--goal JSON] [--request-id ID] [--delay-ms N]` | 提交三步任务。目标须为 JSON 对象，每步可增加模拟耗时。省略请求 ID 时自动生成，重复 ID 返回原任务 |
+| `task create [--type TYPE] [--goal JSON] [--request-id ID] [--delay-ms N]` | 默认 `demo`，可选 [`navigate`](adapters.md#受控导航)。目标须为 JSON 对象。省略请求 ID 时自动生成，重复 ID 返回原任务 |
 | `task list`、`task status ID`、`task events ID` | 列出任务、查看任务及动作、按顺序查询事件 |
 | `task pause ID`、`task resume ID`、`task cancel ID` | 按[调度约定](runtime.md#调度与控制约定)控制任务 |
 | `runtime start`、`runtime status` | 启动交互会话、查看运行状态与任务计数 |

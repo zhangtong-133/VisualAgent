@@ -14,7 +14,7 @@ from io import TextIOWrapper
 from pathlib import Path
 from uuid import UUID
 
-from visual_agent.adapters.mock_executor import MockActionExecutor
+from visual_agent.adapters.navigation import ControlledExecutor
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import JsonValue
 from visual_agent.domain.transitions import InvalidTransition
@@ -50,8 +50,8 @@ def _parser(*, interactive: bool = False) -> argparse.ArgumentParser:
     tasks = groups.add_parser("task", help="创建、查询和控制任务").add_subparsers(
         dest="command", required=True,
     )
-    create = tasks.add_parser("create", help="提交三步模拟任务")
-    create.add_argument("--type", choices=["demo"], default="demo")
+    create = tasks.add_parser("create", help="提交模拟任务或受控栅格导航任务")
+    create.add_argument("--type", choices=["demo", "navigate"], default="demo")
     create.add_argument("--goal", type=_goal, default="{}", help="JSON 目标对象")
     create.add_argument("--request-id", help="幂等请求标识，默认生成 UUID")
     create.add_argument("--delay-ms", type=int, default=0, help="每次动作尝试的模拟耗时")
@@ -104,7 +104,7 @@ def _dispatch(service: AgentService, args: argparse.Namespace) -> object:
         running = True if service.interactive else session_active(args.db)
         return service.runtime_status(running)
     if args.command == "create":
-        return service.create(args.goal, args.request_id, args.delay_ms)
+        return service.create(args.goal, args.request_id, args.delay_ms, task_type=args.type)
     if args.command == "list":
         return service.runtime.list_tasks()
     task_id = service.resolve_id(args.task_id)
@@ -177,8 +177,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(args, "standalone"):
             _print(args.standalone(args))
             return 0
+        executor = ControlledExecutor()
         runtime = build_runtime(
-            MockActionExecutor(), args.db, log_stream=sys.stderr if args.log else None,
+            executor, args.db, log_stream=sys.stderr if args.log else None, verifier=executor.verify,
         )
         service = AgentService(runtime, interactive=interactive)
         try:

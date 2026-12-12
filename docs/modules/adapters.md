@@ -1,4 +1,4 @@
-# Adapters · 模拟动作执行器
+# Adapters · 动作执行器
 
 [架构总览](../visual-agent-architecture-v1.0.md) · [源码目录](../../src/visual_agent/adapters/) · [开发与验收](../development.md)
 
@@ -16,6 +16,18 @@
 | `unknown` | 外部效果未知，任务进入恢复状态 |
 
 `delay_ms` 模拟耗时，`timeout_ms` 限制等待时间，均为非负整数。达到时限按超时处理，结果未知时仍须核实。等待可被取消信号打断，暂停在步骤结束后生效。
+
+## 受控导航
+
+`task create --type navigate` 使用[内置场景](../../README.md#受控导航)。自定义 `--goal` 示例：
+
+```json
+{"rows":[".....","....."],"start":[0,0],"target":[4,0],"hidden":[[2,0]],"max_steps":12}
+```
+
+`rows` 遵循[栅格约定](localization.md)。`hidden` 可省略，只有碰到障碍才更新已知地图。每次决策只走一格，用新画面核实移动或受阻。动作成功表示反馈已验证，只有 `arrived` 才表示到达。地图最多 1024 格，默认最多 1024 次决策，包含受阻步骤。
+
+每次尝试使用独立内存副本，验证失败时丢弃副本，单步最多尝试 3 次。重启时仅 `sandbox.grid_step` 可根据未提交的结果确认该步没有持久化效果。外部动作仍须查询独立回执。
 
 ## 扩展适配器
 

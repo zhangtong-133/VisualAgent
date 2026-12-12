@@ -3,9 +3,8 @@
 import argparse
 from pathlib import Path
 
+from visual_agent.capabilities.perception import VISION_INSTALL_HINT
 from visual_agent.capabilities.perception.models import Observation
-
-VISION_INSTALL_HINT = '请在项目根目录运行 python -m pip install -e ".[vision]" 安装视觉依赖'
 
 
 def _threshold(text: str) -> float:
