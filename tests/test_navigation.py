@@ -116,6 +116,29 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(action.attempt, 3)
         self.assertFalse(action.output["verified"])
 
+    def test_reused_or_older_frame_cannot_confirm_a_blocked_move(self):
+        observe = GridEnvironment.observe
+
+        def repeat(env):
+            if not hasattr(env, "previous"):
+                env.previous = observe(env)
+            return env.previous
+
+        def delayed(env):
+            world = observe(env)
+            if not hasattr(env, "previous"):
+                env.previous = world
+                return world
+            old = replace(world.frame, captured_at=world.frame.captured_at - timedelta(minutes=1))
+            return replace(world, frame=old)
+
+        for reader in (repeat, delayed):
+            with self.subTest(reader=reader), patch.object(GridEnvironment, "observe", reader):
+                task = self.create(hidden=[[1, 0]])
+                action, = task["actions"]
+                self.assertEqual((task["status"], action.error_code, action.attempt), ("FAILED", "STALE_FRAME", 3))
+                self.assertNotIn("feedback", action.output)
+
     def test_pause_keeps_next_step_and_resume_uses_persisted_position(self):
         execute = ControlledExecutor.execute
 

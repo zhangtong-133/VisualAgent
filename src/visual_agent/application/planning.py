@@ -1,6 +1,7 @@
 """只读规划命令，手动坐标与视觉定位共用同一条规划路径。"""
 
 import argparse
+from datetime import timedelta
 from pathlib import Path
 
 from visual_agent.capabilities.localization import GridMap, WorldModel, localize
@@ -21,7 +22,7 @@ def configure_plan(parser: argparse.ArgumentParser) -> None:
     route.add_argument("--goal", type=int, nargs=2, required=True, metavar=("X", "Y"))
     vision.add_argument("--start-template", type=Path, required=True, help="自身位置标记")
     vision.add_argument("--goal-template", type=Path, required=True, help="目标位置标记")
-    vision.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"), help="地图像素区域")
+    vision.add_argument("--max-frame-age-ms", type=int, help="定位时允许的最大帧龄，单位为毫秒")
     add_image_source(vision)
     add_matching_options(vision)
 
@@ -29,12 +30,14 @@ def configure_plan(parser: argparse.ArgumentParser) -> None:
 def _demo_world() -> WorldModel:
     try:
         from visual_agent.capabilities.perception.demo import navigation_images
+        from visual_agent.capabilities.perception.frame import Frame
         from visual_agent.capabilities.perception.matching import observe
     except ImportError as error:
         raise RuntimeError(VISION_INSTALL_HINT) from error
 
     grid = GridMap(("..#..", "..#..", "....."))
-    frame, start, goal = navigation_images(grid.rows)
+    pixels, start, goal = navigation_images(grid.rows)
+    frame = Frame.from_image(pixels, source="synthetic")
     return localize(grid, observe(frame, start, name="start"), observe(frame, goal, name="goal"))
 
 
@@ -47,16 +50,19 @@ def _load_world(args: argparse.Namespace) -> WorldModel:
     if args.command == "route":
         return WorldModel(grid, tuple(args.start), tuple(args.goal))
 
-    region = None
-    if args.region is not None:
-        x, y, width, height = args.region
-        if x < 0 or y < 0 or width < grid.width or height < grid.height:
-            raise ValueError("地图区域起点不能为负，每个格子至少需要一个像素")
-        region = (x, y, width, height)
+    max_age = None
+    if args.max_frame_age_ms is not None:
+        if args.max_frame_age_ms < 0:
+            raise ValueError("最大帧龄不能为负")
+        try:
+            max_age = timedelta(milliseconds=args.max_frame_age_ms)
+        except OverflowError as error:
+            raise ValueError("最大帧龄超出可表示范围") from error
     start, goal = observe_files(
-        args, args.start_template, args.goal_template, region=region, reject_template_ties=True,
+        args, args.start_template, args.goal_template, min_size=(grid.width, grid.height),
+        reject_template_ties=True,
     )
-    return localize(grid, start, goal)
+    return localize(grid, start, goal, max_age=max_age)
 
 
 def run_plan(args: argparse.Namespace) -> dict:

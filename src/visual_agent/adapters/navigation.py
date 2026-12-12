@@ -45,7 +45,7 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     before = env.observe()
     if stop := _stop_requested(context):
         return stop
-    if not _verified(before, state.position, state.target):
+    if before.frame is None or not _verified(before, state.position, state.target):
         return ActionResult(Outcome.FAILED, error_code="LOCALIZATION_FAILED", retryable=True)
 
     route = plan_route(before)
@@ -60,10 +60,18 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
     if stop := _stop_requested(context, state.delay_ms):
         return stop
     requested = route.path[1]
+    move_started = datetime.now(UTC)
     moved = env.move(requested)
     after = env.observe()
     if stop := _stop_requested(context):
         return stop
+    # 即使位置看起来没有变化，也不能用移动前的旧画面证明受阻。
+    if (
+        after.frame is None
+        or after.frame.frame_id == before.frame.frame_id
+        or after.frame.captured_at < move_started
+    ):
+        return ActionResult(Outcome.FAILED, output, error_code="STALE_FRAME", retryable=True)
     expected = requested if moved else state.position
     output.update(requested=list(requested), after=list(after.start) if after.start is not None else None)
     output["verified"] = _verified(after, expected, state.target)

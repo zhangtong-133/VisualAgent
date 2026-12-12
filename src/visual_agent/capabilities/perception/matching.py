@@ -7,8 +7,8 @@ from math import ceil, floor, isfinite
 import cv2
 import numpy as np
 
+from .frame import Frame, Image, validate_image
 from .models import BoundingBox, Method, Observation
-from .sources import Image
 
 DEFAULT_THRESHOLDS = {"template": 0.85, "orb": 0.55}
 MIN_INLIERS = 8
@@ -28,13 +28,6 @@ class _Candidate:
     projected_center: tuple[float, float] | None = None
 
 
-def _validate_image(image: Image) -> None:
-    if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.size == 0:
-        raise ValueError("图像必须是非空的 uint8 数组")
-    if image.ndim != 3 or image.shape[2] != 3:
-        raise ValueError("图像必须采用 BGR 三通道格式")
-
-
 def _is_uniform(image: Image) -> bool:
     return not np.any(image != image[0, 0])
 
@@ -43,7 +36,7 @@ def validate_target(target: Image, method: Method) -> None:
     """允许调用方在采集屏幕前检查目标图，校验规则与 observe 保持一致。"""
     if method not in DEFAULT_THRESHOLDS:
         raise ValueError("匹配方式必须是 template 或 orb")
-    _validate_image(target)
+    validate_image(target)
     if method == "template" and _is_uniform(target):
         raise ValueError("模板必须包含明暗或颜色变化，请保留图标边缘")
 
@@ -158,14 +151,14 @@ def _fit_box(
 
 
 def observe(
-    frame: Image, target: Image, *, name: str = "target",
+    frame: Frame | Image, target: Image, *, name: str = "target",
     method: Method = "template", threshold: float | None = None,
     reject_template_ties: bool = False,
 ) -> Observation:
-    """按画面原始像素尺寸返回结果。定位时可拒绝多个分数并列的独立模板匹配。"""
-    observed_at = datetime.now(UTC)
+    """返回当前视图内的局部坐标。多目标定位须复用同一个 Frame。"""
     validate_target(target, method)
-    _validate_image(frame)
+    if not isinstance(frame, Frame):
+        frame = Frame.from_image(frame)
     if threshold is None:
         threshold = DEFAULT_THRESHOLDS[method]
     threshold = float(threshold)
@@ -175,16 +168,16 @@ def observe(
     try:
         if method == "template":
             unique_threshold = threshold if reject_template_ties else None
-            candidate = _template(frame, target, unique_threshold=unique_threshold)
+            candidate = _template(frame.pixels, target, unique_threshold=unique_threshold)
         else:
-            candidate = _orb(frame, target)
+            candidate = _orb(frame.pixels, target)
     except cv2.error as error:
         raise RuntimeError(f"OpenCV 匹配失败，{error}") from error
     box, reason = candidate.box, candidate.reason
     if box is not None and (candidate.score is None or candidate.score < threshold):
         box, reason = None, "below_threshold"
     return Observation(
-        observed_at=observed_at, target=name, frame_size=(frame.shape[1], frame.shape[0]),
+        observed_at=datetime.now(UTC), target=name, frame_size=frame.info.size, frame=frame.info,
         method=method, threshold=threshold, score=candidate.score, box=box, reason=reason,
         matches=candidate.matches, inliers=candidate.inliers,
         projected_center=candidate.projected_center if box is not None else None,

@@ -32,7 +32,7 @@ $agent = '.\.venv\Scripts\visual-agent.exe'
 
 三条演示的 `found` 依次应为 `true`、`false`、`true`。第二条展示固定模板在旋转和缩放后的局限。
 
-最后一条使用自备的目标图和场景图。仅当把 `--image .\scene.png` 换成 `--screen` 时才采集主屏一帧。命令输出 JSON，不保存截图或操作桌面。如何选择算法和设置阈值见[视觉感知模块](docs/modules/perception.md)。
+最后一条使用自备的目标图和场景图。仅当把 `--image .\scene.png` 换成 `--screen` 时才采集主屏一帧。可加 `--region X Y W H` 限定识别区域，输出同时给出局部坐标和[原图坐标](docs/modules/perception.md#帧与坐标)。命令输出 JSON，不保存截图或操作桌面。
 
 ## 定位与路径规划
 

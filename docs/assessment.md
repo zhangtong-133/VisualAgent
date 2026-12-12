@@ -2,7 +2,7 @@
 
 [架构总览](visual-agent-architecture-v1.0.md) · [开发计划](development.md) · 评估基线 `6d8e3a6`
 
-下文记录 V1.3 的评估结果。V1.4 已处理任务注册、启动筛选和跨类型请求冲突。适用范围与限制见[应用层](modules/application.md#任务注册与调度范围)。
+下文记录 V1.3 的评估结果。V1.4 已处理[任务注册与调度范围](modules/application.md#任务注册与调度范围)和[视觉帧一致性](modules/localization.md)。
 
 **建议保留当前 Runtime，先验证只读路线提示。** 串行调度、事务和恢复机制可复用。当前导航依赖可精确获知位置、障碍和移动结果的内存环境，尚未验证真实画面定位、连续跟踪或外部动作恢复。
 

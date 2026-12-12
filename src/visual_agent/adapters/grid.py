@@ -70,7 +70,7 @@ class GridState:
             x, y = blocked
             rows = list(grid.rows)
             rows[y] = rows[y][:x] + "#" + rows[y][x + 1:]
-            grid = GridMap(tuple(rows))
+            grid = replace(grid, rows=tuple(rows))
             hidden = hidden.difference({blocked})
         return replace(self, grid=grid, position=position, hidden=hidden, remaining=self.remaining - 1)
 
@@ -82,11 +82,13 @@ class GridEnvironment:
 
     def observe(self) -> WorldModel:
         from visual_agent.capabilities.perception.demo import navigation_images
+        from visual_agent.capabilities.perception.frame import Frame
         from visual_agent.capabilities.perception.matching import observe
 
-        frame, marker, target = navigation_images(
+        pixels, marker, target = navigation_images(
             self.state.grid.rows, position=self.position, destination=self.state.target, side=56,
         )
+        frame = Frame.from_image(pixels, source="synthetic", calibration_id=self.state.grid.calibration_id)
         return localize(
             self.state.grid, observe(frame, marker, name="self", reject_template_ties=True),
             observe(frame, target, name="target", reject_template_ties=True),

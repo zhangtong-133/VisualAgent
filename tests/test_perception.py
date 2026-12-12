@@ -170,12 +170,29 @@ class VisionCommandTests(unittest.TestCase):
         self.assertEqual(result["target"], self.template.name)
         self.assertEqual(result["box"], {"x": 320, "y": 120, "width": 160, "height": 120})
         self.assertEqual(result["frame_size"], [640, 360])
+        self.assertEqual(result["frame"]["source"], "file")
+        self.assertEqual(demo["frame"]["source"], "synthetic")
         self.capture.assert_not_called()
+
+    def test_screen_crop_reports_local_and_original_pixel_coordinates(self):
+        result = self.query(
+            "match", "--template", str(self.template), "--screen", "--region", "300", "100", "200", "180",
+        )
+        self.assertEqual(result["frame"]["source"], "screen")
+        self.assertEqual(result["frame"]["source_size"], [640, 360])
+        self.assertEqual(result["frame_size"], [200, 180])
+        self.assertEqual(result["box"], {"x": 20, "y": 20, "width": 160, "height": 120})
+        self.assertEqual(result["source_box"], {"x": 320, "y": 120, "width": 160, "height": 120})
+        self.assertNotIn("pixels", result["frame"])
+        self.assertNotIn("_data", result["frame"])
+        self.capture.assert_called_once_with()
 
     def test_screen_miss_is_a_successful_observation(self):
         result = self.query("match", "--template", str(self.template), "--screen", "--threshold", "1")
         self.assertFalse(result["found"])
         self.assertIsNone(result["box"])
+        self.assertIsNone(result["source_box"])
+        self.assertTrue(result["frame"]["frame_id"])
         self.capture.assert_called_once_with()
 
     def test_validate_arguments_and_template_before_capture(self):

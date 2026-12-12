@@ -5,9 +5,17 @@ from time import sleep
 
 import cv2
 import numpy as np
-from numpy.typing import NDArray
 
-type Image = NDArray[np.uint8]
+from .frame import Frame, Image
+
+
+def read_frame(path: Path | None = None, *, screen: bool = False) -> Frame:
+    """文件和屏幕都在读取完成时建立快照，只有显式请求才允许采集屏幕。"""
+    if screen and path is None:
+        return Frame.from_image(capture_screen(), source="screen")
+    if not screen and path is not None:
+        return Frame.from_image(read_image(path), source="file")
+    raise ValueError("须指定且仅指定一个画面来源")
 
 
 def read_image(path: Path) -> Image:

@@ -3,6 +3,7 @@
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
 from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
@@ -19,7 +20,9 @@ import numpy as np
 
 from visual_agent.capabilities.localization import GridMap, localize
 from visual_agent.capabilities.perception.demo import demo_images, navigation_images
+from visual_agent.capabilities.perception.frame import Frame
 from visual_agent.capabilities.perception.matching import observe
+from visual_agent.capabilities.perception.models import BoundingBox
 
 
 class VisualPlanningTests(unittest.TestCase):
@@ -61,6 +64,43 @@ class VisualPlanningTests(unittest.TestCase):
         self.assertEqual(result["cost"], 8)
         self.capture.assert_called_once_with()
 
+    def test_snapshot_survives_source_reuse_and_crop_shares_read_only_pixels(self):
+        original = Frame.from_image(self.frame)
+        first = original.crop(BoundingBox(10, 5, 160, 100))
+        second = first.crop(BoundingBox(6, 3, 80, 40))
+        expected = self.frame[8:48, 16:96].copy()
+        self.frame.fill(0)
+        np.testing.assert_array_equal(second.pixels, expected)
+        self.assertTrue(np.shares_memory(original.pixels, second.pixels))
+        self.assertEqual(second.info.region, BoundingBox(16, 8, 80, 40))
+        with self.assertRaises(ValueError):
+            second.pixels.setflags(write=True)
+
+    def test_independent_captures_cannot_form_a_route_even_for_identical_pixels(self):
+        first, second = Frame.from_image(self.frame), Frame.from_image(self.frame)
+        marker = self.frame[8:32, 8:32]
+        target = self.frame[8:32, -32:-8]
+        start = observe(first, marker)
+        grid = GridMap((".....",) * 3)
+        self.assertEqual(localize(grid, start, observe(first, target)).goal, (4, 0))
+        with self.assertRaisesRegex(ValueError, "同一帧"):
+            localize(grid, start, observe(second, target))
+        with self.assertRaisesRegex(ValueError, "同一帧"):
+            localize(grid, observe(self.frame, marker), observe(self.frame, target))
+
+    def test_max_age_rejects_expired_frame_without_returning_a_path(self):
+        old = Frame.from_image(self.frame, captured_at=datetime(2000, 1, 1, tzinfo=UTC))
+        args = ["plan", *self.args, "--screen", "--max-frame-age-ms"]
+        stdout, stderr = StringIO(), StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            for value in ("-1", str(10**30)):
+                self.assertEqual(main([*args, value]), 2)
+            self.capture.assert_not_called()
+            with patch("visual_agent.capabilities.perception.sources.read_frame", return_value=old):
+                self.assertEqual(main([*args, "500"]), 1)
+        self.assertIn("过期", stderr.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+
     def test_missing_goal_does_not_produce_a_route(self):
         self.frame[:40, -40:] = 240
         result = self.query(*self.args, "--screen")
@@ -92,9 +132,10 @@ class VisualPlanningTests(unittest.TestCase):
         for clipped, expected in ((60, (0, 2)), (90, None)):
             frame = np.full((240, 400, 3), 230, np.uint8)
             frame[40:160, :160 - clipped] = target[:, clipped:]
-            start = observe(frame, target, method="orb")
+            view = Frame.from_image(frame)
+            start = observe(view, target, method="orb")
             self.assertTrue(start.found)
-            goal = observe(frame, self.frame[8:32, -32:-8])
+            goal = observe(view, self.frame[8:32, -32:-8])
             self.assertEqual(localize(grid, start, goal).start, expected)
 
     def test_invalid_region_or_goal_is_rejected_before_capture(self):

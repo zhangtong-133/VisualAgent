@@ -9,4 +9,12 @@
 | `template` | 大小、方向固定的图标 | 归一化相关系数，默认 0.85。纯色模板无法计算有效相关性 |
 | `orb` | 有纹理、可能旋转或缩放的平面目标 | 支持同一几何变换的点对占比，默认 0.55，至少 8 对内点 |
 
-`--threshold` 可设为 0 到 1。两种分数含义不同，都不代表概率。`Observation` 以画面左上为原点，向右为 x，向下为 y，单位为像素。未命中时 `found=false`、`box=null`，用 `reason` 区分分数不足与缺少特征。读图或采集失败返回错误。
+`--threshold` 可设为 0 到 1。两种分数含义不同，都不代表概率。未命中时 `found=false`、`box=null`，用 `reason` 区分分数不足与缺少特征。读图或采集失败返回错误。
+
+## 帧与坐标
+
+[Frame](../../src/visual_agent/capabilities/perception/frame.py) 接收 BGR 数组时复制一次，后续裁剪共享只读像素。[Observation](../../src/visual_agent/capabilities/perception/models.py) 只携带识别结果和 `FrameInfo`。每次采集分配新 ID，`captured_at` 为读取完成时间，`observed_at` 为识别完成时间。两者使用 UTC。文件读取时间与原始拍摄时间可能不同，回放可显式传入 `captured_at`。
+
+`vision match` 和 `plan vision` 可用 `--region X Y W H` 裁剪。坐标从左上角向右、向下递增，右下边界不含在区域内。`box` 与 `frame_size` 使用局部像素，`source_box` 和 `frame.region` 使用原图像素。屏幕来源的原点为主屏左上角。`to_source` 和 `to_local` 转换点坐标，保留小数。
+
+Python 中单次 `observe` 仍可直接传数组。多个目标参与[定位](localization.md)时，应先用 `frame = Frame.from_image(image)` 固定快照，再把同一份 `frame` 传给各次识别。直接传两次数组会创建两个独立帧。

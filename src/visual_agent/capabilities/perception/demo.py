@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from .sources import Image
+from .frame import Image
 
 
 def demo_images(*, rotated: bool = False) -> tuple[Image, Image]:
