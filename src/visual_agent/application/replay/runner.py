@@ -1,5 +1,6 @@
 """逐帧读取本地图片。一次只保留当前帧像素，两次匹配共享同一个裁剪视图。"""
 
+from collections.abc import Callable
 from time import perf_counter_ns
 
 from visual_agent.capabilities.localization import localize
@@ -12,19 +13,15 @@ from visual_agent.capabilities.perception.sources import read_image
 from .manifest import Recording, Sample
 from .report import Hint, Report
 
+type Advisor = Callable[[Frame, dict[str, int]], Hint]
+
 
 class _Reader:
-    def __init__(self, recording: Recording, method: Method, threshold: float | None):
+    def __init__(self, recording: Recording):
         self.grid = recording.grid
         self.size = recording.source_size
         self.region = recording.region
         self.max_age = recording.max_age
-        self.start = read_image(recording.start_template)
-        self.goal = read_image(recording.goal_template)
-        validate_target(self.start, method)
-        validate_target(self.goal, method)
-        self.method = method
-        self.threshold = threshold
         self.previous: Sample | None = None
 
     def _check_time(self, sample: Sample) -> str | None:
@@ -37,7 +34,7 @@ class _Reader:
             return "out_of_order"
         return None
 
-    def suggest(self, sample: Sample, times: dict[str, int]) -> Hint:
+    def read(self, sample: Sample, times: dict[str, int]) -> Frame | Hint:
         if reason := self._check_time(sample):
             return Hint(reason=reason)
         if sample.calibration_id != self.grid.calibration_id:
@@ -65,7 +62,22 @@ class _Reader:
             started = perf_counter_ns()
             frame = frame.crop(self.region)
             times["crop"] = perf_counter_ns() - started
+        return frame
 
+
+class _TemplateAdvisor:
+    def __init__(self, recording: Recording, method: Method, threshold: float | None):
+        if recording.start_template is None or recording.goal_template is None:
+            raise ValueError("模板回放需要起终点模板")
+        self.grid = recording.grid
+        self.start = read_image(recording.start_template)
+        self.goal = read_image(recording.goal_template)
+        validate_target(self.start, method)
+        validate_target(self.goal, method)
+        self.method = method
+        self.threshold = threshold
+
+    def __call__(self, frame: Frame, times: dict[str, int]) -> Hint:
         started = perf_counter_ns()
         start = observe(
             frame, self.start, name="start", method=self.method, threshold=self.threshold,
@@ -87,13 +99,21 @@ class _Reader:
         return hint
 
 
-def replay(recording: Recording, *, method: Method = "template", threshold: float | None = None) -> dict:
-    reader = _Reader(recording, method, threshold)
+def replay_frames(recording: Recording, advise: Advisor) -> dict:
+    """应用只接收校验后的当前帧与分阶段计时表，人工标注仅由报告模块读取。"""
+    reader = _Reader(recording)
     report = Report()
     for sample, expected in recording.frames:
         times = {}
         started = perf_counter_ns()
-        hint = reader.suggest(sample, times)
+        item = reader.read(sample, times)
+        hint = advise(item, times) if isinstance(item, Frame) else item
         times["total"] = perf_counter_ns() - started
         report.record(hint, expected, times)
+        # 下一帧解码前释放上一帧，避免循环变量额外保留整幅像素。
+        del item
     return report.result()
+
+
+def replay(recording: Recording, *, method: Method = "template", threshold: float | None = None) -> dict:
+    return replay_frames(recording, _TemplateAdvisor(recording, method, threshold))

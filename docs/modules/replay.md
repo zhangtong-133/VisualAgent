@@ -4,6 +4,8 @@
 
 `plan replay --manifest replay.json` 依次解码本地图片，用同一帧匹配两个标记，按[栅格定位](localization.md)生成[单步建议](navigation.md)。默认模板匹配，有多个独立候选达到阈值时暂停提示。可用 `--method orb` 和 `--threshold` 比较[匹配方法](perception.md)。ORB 需要足够纹理，不能推断地图标定。
 
+应用自带识别逻辑时，用 `load_recording(path, templates=False)` 读取省略两个模板字段的清单，再调用 [replay_frames(recording, advise)](../../src/visual_agent/application/replay/runner.py)。回调接收已校验的 `Frame` 和以纳秒为单位的计时表，返回 [Hint](../../src/visual_agent/application/replay/report.py)。无效帧不进入回调。
+
 ## 样本清单
 
 文件使用 UTF-8，资源路径相对清单目录。下例对应一张 5×3 的固定地图。原图尺寸为宽、高，选填的 `region` 为地图区域的左上角 x、y、宽、高，单位均为像素。

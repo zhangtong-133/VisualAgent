@@ -29,8 +29,8 @@ class Recording:
     grid: GridMap
     source_size: tuple[int, int]
     region: BoundingBox | None
-    start_template: Path
-    goal_template: Path
+    start_template: Path | None
+    goal_template: Path | None
     max_age: timedelta
     frames: tuple[Case, ...]
 
@@ -107,15 +107,17 @@ def _samples(root: Path, frames: object, grid: GridMap) -> Iterator[Case]:
             raise ValueError(f"frames[{index}] {error}") from error
 
 
-def load_recording(path: Path) -> Recording:
+def load_recording(path: Path, *, templates: bool = True) -> Recording:
+    """默认读取双模板清单。自带识别逻辑的应用可单独使用画面、地图和标注。"""
     root = path.parent
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_fields)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"回放清单 JSON 无效，{error}") from error
-    _fields(data, {
-        "map", "calibration_id", "source_size", "start_template", "goal_template", "max_frame_age_ms", "frames",
-    }, ("region",))
+    required = {"map", "calibration_id", "source_size", "max_frame_age_ms", "frames"}
+    if templates:
+        required.update(("start_template", "goal_template"))
+    _fields(data, required, ("region",))
     rows = (root / _text(data, "map")).read_text(encoding="utf-8-sig").splitlines()
     grid = GridMap(tuple(rows), _text(data, "calibration_id"))
     size = _numbers(data, "source_size", 2)
@@ -124,6 +126,8 @@ def load_recording(path: Path) -> Recording:
     if not view.fits(size) or view.width < grid.width or view.height < grid.height:
         raise ValueError("地图区域须在原图内且每格至少一个像素")
     return Recording(
-        grid, size, region, root / _text(data, "start_template"), root / _text(data, "goal_template"),
+        grid, size, region,
+        root / _text(data, "start_template") if templates else None,
+        root / _text(data, "goal_template") if templates else None,
         _milliseconds(data, "max_frame_age_ms"), tuple(_samples(root, data["frames"], grid)),
     )

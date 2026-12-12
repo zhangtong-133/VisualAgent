@@ -18,6 +18,9 @@ import cv2
 import numpy as np
 
 from visual_agent.application.replay.demo import write_demo
+from visual_agent.application.replay.manifest import load_recording
+from visual_agent.application.replay.report import Hint
+from visual_agent.application.replay.runner import replay, replay_frames
 from visual_agent.capabilities.perception.sources import read_image
 
 
@@ -62,6 +65,28 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual((summary["coverage"], summary["wrong_hint_rate"]), (1, 0))
         self.assertEqual(summary["latency_ms"]["hint"]["samples"], 3)
         self.assertEqual(summary["latency_ms"]["match"]["samples"], 5)
+
+    def test_external_advisor_receives_only_checked_frames_without_labels(self):
+        del self.data["start_template"], self.data["goal_template"]
+        self.path.write_text(json.dumps(self.data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "缺少字段"):
+            load_recording(self.path)
+        recording = load_recording(self.path, templates=False)
+        with self.assertRaisesRegex(ValueError, "模板"):
+            replay(recording)
+        seen = []
+
+        def advise(frame, times):
+            self.assertFalse(hasattr(frame, "expected"))
+            self.assertFalse(frame.pixels.flags.writeable)
+            self.assertEqual(set(times), {"read"})
+            seen.append(frame.info.frame_id)
+            return Hint(reason="no_decision")
+
+        rows = replay_frames(recording, advise)["frames"]
+        self.assertEqual(len(set(seen)), 5)
+        self.assertEqual([row["reason"] for row in rows[3:5]], ["stale_frame", "calibration_mismatch"])
+        self.assertEqual([rows[0]["verdict"], rows[1]["verdict"]], ["missed", "withheld"])
 
     def test_age_boundary_repetition_and_out_of_order_samples(self):
         times = [(0, 200), (0, 201), (200, 199), (1, 201), (3, 200), (3, 204), (5, 205)]
