@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from threading import Event
-from typing import Protocol
+from typing import Protocol, Self
 from uuid import UUID
 
 from visual_agent.domain.models import AgentAction, JsonObject, JsonValue, validate_attempt_budget
@@ -57,6 +57,17 @@ class ActionResult:
     error_message: str | None = None
     retryable: bool = False
 
+    @classmethod
+    def from_exception(cls, code: str, error: Exception) -> Self:
+        """回调抛错时外部效果未知，诊断文本本身也必须能写入 SQLite。"""
+        try:
+            # 文件路径可能含有孤立代理字符，保留其转义形式方便排查。
+            message = str(error).encode("utf-8", "backslashreplace").decode("utf-8")
+        except Exception:
+            # 第三方异常的 __str__ 也可能抛错，不能让它中断整个队列。
+            message = type(error).__name__
+        return cls(Outcome.UNKNOWN, error_code=code, error_message=message)
+
     def validate(self) -> None:
         """在执行器边界检查返回值，避免非法输出进入结果事务。"""
         if not isinstance(self.outcome, Outcome) or not isinstance(self.retryable, bool):
@@ -80,7 +91,7 @@ def checked_result(result: object) -> ActionResult:
             raise TypeError("Expected an ActionResult")
         result.validate()
     except (TypeError, ValueError, RecursionError) as error:
-        return ActionResult(Outcome.UNKNOWN, error_code="INVALID_RESULT", error_message=str(error))
+        return ActionResult.from_exception("INVALID_RESULT", error)
     return result
 
 

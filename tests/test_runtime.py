@@ -277,6 +277,17 @@ class RuntimeTests(unittest.TestCase):
         self.runtime.wait_until_idle(3)
         self.assertEqual(self.executor.calls, [(task_id, 1)])
 
+    def test_unencodable_executor_error_does_not_stop_the_queue(self):
+        error = OSError("invalid path \udc80")
+        with patch.object(self.executor, "execute", side_effect=[error, ActionResult(Outcome.SUCCEEDED)]):
+            first = self.runtime.submit(new_task("invalid-path"))
+            second = self.runtime.submit(new_task("next"))
+            self.runtime.wait_until_idle(5)
+        task = self.runtime.get_task(first)
+        self.assertEqual((task.status, task.error_code), (TaskState.RECOVERING, "EXECUTOR_ERROR"))
+        self.assertEqual(task.error_message, r"invalid path \udc80")
+        self.assertEqual(self.runtime.get_task(second).status, TaskState.SUCCEEDED)
+
     def test_shutdown_timeout_blocks_new_work_until_worker_stops(self):
         self.runtime.shutdown()
         runtime = build_runtime(self.executor, self.path, control_timeout=0.1)

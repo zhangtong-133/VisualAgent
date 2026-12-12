@@ -49,10 +49,7 @@ class Recovery:
             # 回调在事务外读取外部回执。隔离可变输入，保留原始快照供写回前比对。
             return checked_result(self.verifier(deepcopy(action), context))
         except Exception as error:
-            return ActionResult(
-                Outcome.UNKNOWN, error_code="VERIFIER_ERROR",
-                error_message=str(error).encode("utf-8", "replace").decode("utf-8"),
-            )
+            return ActionResult.from_exception("VERIFIER_ERROR", error)
 
     def _recover(self, task: AgentTask) -> bool:
         """返回是否可以继续调度。只有存在进行中的动作时才需要外部回执。"""

@@ -196,7 +196,7 @@ class Scheduler:
             result = self.executor.execute(deepcopy(attempt.action), attempt.context)
         except Exception as error:
             # 异常可能发生在外部动作已经生效之后，不能自动当成可重试的失败。
-            return ActionResult(Outcome.UNKNOWN, error_code="EXECUTOR_ERROR", error_message=str(error))
+            return ActionResult.from_exception("EXECUTOR_ERROR", error)
 
         return checked_result(result)
 

@@ -222,6 +222,19 @@ class RecoveryTests(unittest.TestCase):
         calls = [call.args[0].task_id for call in self.executor.execute.call_args_list]
         self.assertEqual(calls.count(task_id), 1)
 
+    def test_unprintable_verifier_error_does_not_abort_recovery(self):
+        class BrokenReceiptError(Exception):
+            def __str__(self):
+                raise ValueError("bad error formatter")
+
+        task_id = self.unknown()
+        runtime = self.start(Mock(side_effect=BrokenReceiptError()))
+        self.assertEqual(runtime.get_task(task_id).status, TaskState.RECOVERING)
+        decision, = self.decisions(runtime, task_id)
+        self.assertEqual(decision["error_code"], "VERIFIER_ERROR")
+        self.assertEqual(decision["error_message"], "BrokenReceiptError")
+        self.executor.execute.assert_called_once()
+
     def test_final_receipt_completes_without_an_extra_attempt(self):
         task_id = self.unknown()
         stream = StringIO()
