@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from visual_agent.capabilities.perception.models import Observation
+from visual_agent.capabilities.perception.models import BoundingBox, Observation
 
 from .world import Cell, GridMap, WorldModel
 
@@ -11,6 +11,19 @@ def _cell_index(pixel: float, extent: int, count: int) -> int:
     # 用已知浮点值的精确分数做整除，避免乘法舍入把分界线左侧的点推入下一格。
     numerator, denominator = pixel.as_integer_ratio()
     return numerator * count // (denominator * extent)
+
+
+def grid_cell(grid: GridMap, bounds: BoundingBox, point: tuple[float, float]) -> Cell | None:
+    """把原图上的像素点映射到指定地图区域，右边界和下边界不属于地图。"""
+    if bounds.width < grid.width or bounds.height < grid.height:
+        raise ValueError("地图画面的每个格子至少需要一个像素")
+    x, y = point
+    if not (bounds.x <= x < bounds.x + bounds.width and bounds.y <= y < bounds.y + bounds.height):
+        return None
+    return (
+        _cell_index(x - bounds.x, bounds.width, grid.width),
+        _cell_index(y - bounds.y, bounds.height, grid.height),
+    )
 
 
 def _locate(grid: GridMap, observation: Observation) -> Cell | None:
@@ -22,10 +35,8 @@ def _locate(grid: GridMap, observation: Observation) -> Cell | None:
         raise ValueError("识别框必须完整位于地图画面内")
 
     # 优先用完整投影的中心。框被裁剪后，可见区域的中心可能已落入相邻格。
-    cx, cy = observation.projected_center or (box.x + box.width / 2, box.y + box.height / 2)
-    if not (0 <= cx < width and 0 <= cy < height):
-        return None
-    return _cell_index(cx, width, grid.width), _cell_index(cy, height, grid.height)
+    center = observation.projected_center or (box.x + box.width / 2, box.y + box.height / 2)
+    return grid_cell(grid, BoundingBox(0, 0, width, height), center)
 
 
 def localize(

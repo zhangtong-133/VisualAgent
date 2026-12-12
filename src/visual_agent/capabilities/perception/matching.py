@@ -7,6 +7,7 @@ from math import ceil, floor, isfinite
 import cv2
 import numpy as np
 
+from .features import distinct_pairs
 from .frame import Frame, Image, validate_image
 from .models import BoundingBox, Method, Observation
 
@@ -85,18 +86,6 @@ def _template(
     return _Candidate(box, score)
 
 
-def _distinct_pairs(descriptors: np.ndarray, candidates: np.ndarray) -> list[cv2.DMatch]:
-    # 每个模板点找两个最近邻。二者过于接近说明有歧义，同一个画面点最多投一票。
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-    unique = {}
-    for best, second in matcher.knnMatch(descriptors, candidates, k=2):
-        if best.distance < 0.75 * second.distance:
-            previous = unique.get(best.trainIdx)
-            if previous is None or best.distance < previous.distance:
-                unique[best.trainIdx] = best
-    return list(unique.values())
-
-
 def _orb(frame: Image, target: Image) -> _Candidate:
     # 过小的图像没有可检测区域，继续构建多尺度图像可能产生零宽或零高。
     if min(*frame.shape[:2], *target.shape[:2]) <= 2 * ORB_BORDER:
@@ -106,7 +95,7 @@ def _orb(frame: Image, target: Image) -> _Candidate:
     scene, candidates = detector.detectAndCompute(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None)
     if descriptors is None or candidates is None or len(candidates) < 2:
         return _Candidate(None, None, "insufficient_features", 0, 0)
-    pairs = _distinct_pairs(descriptors, candidates)
+    pairs = distinct_pairs(descriptors, candidates)
     count = len(pairs)
     if count < MIN_INLIERS:
         return _Candidate(None, None, "insufficient_matches", count, 0)

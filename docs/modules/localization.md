@@ -11,3 +11,9 @@
 用 `plan vision --max-frame-age-ms 500` 或 `localize(..., max_age=timedelta(milliseconds=500))` 可限制定位时的帧龄。超过限制或时间来自未来时停止定位。默认不限帧龄以支持离线图片，回放可通过 `now` 指定参考时间。
 
 `plan vision` 从 `--image` 或显式指定的 `--screen` 读取一帧，按[视觉匹配参数](perception.md)查找两个标记。画面须正对并覆盖整张地图，可用 `--region X Y W H` 在匹配前裁出地图区域，单位为原图像素。旋转、透视和局部滚动地图需要额外校准。
+
+## 平面地图配准
+
+安装视觉依赖后，可用 [MapReference](../../src/visual_agent/capabilities/localization/registration.py) 缓存参考图的地标特征。`align(view)` 用 ORB 对应点和 RANSAC 估计平移、旋转及等比缩放。两张图可分别裁剪，`project` 和 `to_screen` 都使用各自原图的像素坐标。
+
+地标不足、分布过于集中或标定版本不符时停止定位。仅对有效地标包围的区域做转换，得到参考图坐标后调用 `grid_cell(grid, bounds, point)` 映射到指定栅格区域。地图的可通行性由应用提供。

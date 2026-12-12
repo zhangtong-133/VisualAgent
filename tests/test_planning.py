@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import product
 
-from visual_agent.capabilities.localization import Cell, GridMap, WorldModel, localize
+from visual_agent.capabilities.localization import Cell, GridMap, WorldModel, grid_cell, localize
 from visual_agent.capabilities.perception.models import BoundingBox, Observation
 from visual_agent.capabilities.planning import plan_route
 
@@ -25,6 +25,16 @@ class LocalizationTests(unittest.TestCase):
         self.assertEqual((world.start, world.goal), ((0, 0), (1, 1)))
         corner = replace(goal, box=BoundingBox(9, 7, 1, 1))
         self.assertEqual(localize(self.grid, self.start, corner).goal, (2, 1))
+
+    def test_reference_map_pixels_use_the_declared_bounds(self):
+        bounds = BoundingBox(100, 20, 60, 30)
+        self.assertEqual(grid_cell(self.grid, bounds, (100, 20)), (0, 0))
+        self.assertEqual(grid_cell(self.grid, bounds, (119.999, 35)), (0, 1))
+        self.assertEqual(grid_cell(self.grid, bounds, (120, 35)), (1, 1))
+        for point in ((99, 20), (160, 20), (100, 50), (float("nan"), 25)):
+            self.assertIsNone(grid_cell(self.grid, bounds, point))
+        with self.assertRaises(ValueError):
+            grid_cell(self.grid, BoundingBox(100, 20, 1, 1), (100, 20))
 
     def test_missing_detection_never_defaults_to_origin(self):
         miss = replace(self.start, box=None, score=0.1, reason="below_threshold")
