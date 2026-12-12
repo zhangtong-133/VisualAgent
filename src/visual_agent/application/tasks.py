@@ -10,6 +10,7 @@ from visual_agent.capabilities.perception import VISION_INSTALL_HINT, vision_ava
 from visual_agent.domain.models import AgentAction, JsonObject
 from visual_agent.ports.executors import (
     ActionExecutor, ActionResult, ActionSpec, ActionVerifier, ExecutionContext, Outcome,
+    json_object_snapshot,
 )
 
 
@@ -32,9 +33,20 @@ class TaskDefinition:
         # 调用方若传入可变集合，注册后再修改不应使恢复范围与执行路由分离。
         object.__setattr__(self, "actions", frozenset(self.actions))
 
+    def dependency_error(self) -> str | None:
+        # 可选模块或本机动态库加载失败只影响当前任务，避免阻塞其他任务恢复。
+        try:
+            return self.unavailable_reason()
+        except (ImportError, OSError) as error:
+            return f"{self.name} 依赖不可用，{error}"
+
     def require_available(self) -> None:
-        if reason := self.unavailable_reason():
+        if reason := self.dependency_error():
             raise RuntimeError(reason)
+
+    def supported_actions(self, executor: ActionExecutor) -> frozenset[str]:
+        # 兼容直接装配单个执行器的旧调用方，它可能只实现了内置动作的一部分。
+        return frozenset(action for action in self.actions if executor.supports(action))
 
 
 class TaskRegistry:
@@ -65,16 +77,28 @@ class TaskRegistry:
     def prepare(self, name: str, goal: JsonObject, delay_ms: int) -> TaskPlan:
         task = self.definition(name)
         plan = task.prepare(goal, delay_ms)
-        if not plan.steps or any(step.action_type not in task.actions for step in plan.steps):
+        if not isinstance(plan, TaskPlan) or not plan.steps:
+            raise ValueError(f"任务 {name} 必须返回包含步骤的 TaskPlan")
+        # 构造函数可生成新目标或复用输入缓冲区，启动扫描前固定真正要写入的计划。
+        steps = tuple(plan.steps)
+        if not steps or any(
+            not isinstance(step, ActionSpec) or step.action_type not in task.actions for step in steps
+        ):
             raise ValueError(f"任务 {name} 缺少步骤或包含未声明的动作")
+        snapshot = TaskPlan(
+            json_object_snapshot(plan.goal), tuple(step.validated_snapshot() for step in steps),
+        )
         task.require_available()
-        return plan
+        return snapshot
 
-    def recovery_scope(self) -> dict[str, frozenset[str]]:
+    def recovery_scope(self, executor: ActionExecutor | None = None) -> dict[str, frozenset[str]]:
         # 加载可选依赖必须在进入扫描事务前完成，缺少依赖的任务留给兼容环境。
-        return {
-            name: task.actions for name, task in self._tasks.items() if not task.unavailable_reason()
-        }
+        scope = {}
+        for name, task in self._tasks.items():
+            actions = task.supported_actions(executor) if executor is not None else task.actions
+            if actions and not task.dependency_error():
+                scope[name] = actions
+        return scope
 
     def supports(self, action_type: str) -> bool:
         return action_type in self._actions

@@ -27,6 +27,7 @@ class AgentServiceTests(unittest.TestCase):
         original_id = uuid4()
         self.runtime.submit.return_value = original_id
         self.runtime.get_task.return_value.task_type = "demo"
+        self.runtime.list_actions.return_value = []
         interactive = AgentService(self.runtime, interactive=True)
         with self.assertRaises(ValueError):
             interactive.resolve_id("last")

@@ -13,6 +13,20 @@ from visual_agent.domain.models import AgentAction, JsonObject, JsonValue, valid
 from visual_agent.domain.transitions import RetryPolicy
 
 
+def json_object_snapshot(value: JsonValue) -> JsonObject:
+    """拒绝写入后会改变含义的元组、非字符串键、非有限数值等输入。"""
+    if not isinstance(value, dict):
+        raise ValueError("输入必须是 JSON 对象")
+    try:
+        encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        snapshot = json.loads(encoded)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("输入必须是有效的 UTF-8 JSON") from error
+    if snapshot != value:
+        raise ValueError("输入必须能无损转换为 JSON")
+    return snapshot
+
+
 @dataclass(frozen=True, slots=True)
 class ActionSpec:
     """调用方指定步骤内容，运行时负责分配动作 ID 和执行顺序。"""
@@ -22,9 +36,16 @@ class ActionSpec:
     max_attempts: int = 1
 
     def __post_init__(self) -> None:
-        if not self.action_type.strip():
+        if not isinstance(self.action_type, str) or not self.action_type.strip():
             raise ValueError("An action needs a type")
         validate_attempt_budget(self.max_attempts)
+
+    def validated_snapshot(self) -> Self:
+        """初始步骤与动态步骤必须满足相同的持久化约束。"""
+        self.action_type.encode("utf-8")
+        if self.max_attempts > 2**63 - 1:
+            raise ValueError("动作尝试次数超出存储范围")
+        return replace(self, input=json_object_snapshot(self.input))
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,23 +105,11 @@ class ActionResult:
         if step is not None:
             if self.outcome != Outcome.SUCCEEDED or not isinstance(step, ActionSpec):
                 raise ValueError("Only a successful action can propose a next step")
-            # 后续动作可能从内存直接派发，也可能重启后从数据库读取。
-            # 拒绝 JSON 往返会改变的元组、非字符串键和超出持久化范围的计数。
-            if step.max_attempts > 2**63 - 1:
-                raise ValueError("Next action attempt budget exceeds storage range")
-            if not isinstance(step.input, dict):
-                raise TypeError("Next action input must be a JSON object")
+            step = step.validated_snapshot()
         # Python 的浮点数允许 NaN 和无穷值，标准 JSON 无法表示它们。
-        fields = (
-            self.output, step.input if step else None,
-            self.error_code, self.error_message, step.action_type if step else None,
-        )
+        fields = (self.output, self.error_code, self.error_message)
         encoded = json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
-        output, inputs, *_ = json.loads(encoded)
-        if step is not None:
-            if inputs != step.input:
-                raise TypeError("Next action input must survive a JSON round trip")
-            step = replace(step, input=inputs)
+        output, *_ = json.loads(encoded)
         return replace(self, output=output, next_action=step)
 
 

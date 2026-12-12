@@ -181,7 +181,7 @@ def main(argv: Sequence[str] | None = None, *, registry: TaskRegistry | None = N
         runtime = build_runtime(
             registry, args.db, log_stream=sys.stderr if args.log else None, verifier=registry.verify,
         )
-        service = AgentService(runtime, interactive=interactive, registry=registry)
+        service = AgentService(runtime, interactive=interactive)
         try:
             if interactive:
                 _session(service)

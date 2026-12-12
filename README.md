@@ -58,7 +58,7 @@ $nav.actions | ForEach-Object { $_.output } | Format-Table before, requested, af
 
 ## 运行模拟任务
 
-**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。同库同类型重复使用 `--request-id` 返回原任务，跨类型复用会报冲突。改变目标时请使用新 ID。
+**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。重复使用 `--request-id` 返回原任务，任务类型或动作不兼容时会报冲突。改变目标时请使用新 ID。
 
 ```powershell
 $task = & $agent task create --type demo --request-id demo-1 | ConvertFrom-Json

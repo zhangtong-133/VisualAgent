@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from visual_agent.adapters.grid import GRID_STEP
+from visual_agent.adapters.mock_executor import MockActionExecutor
 from visual_agent.application.cli import main
 from visual_agent.application.service import AgentService
 from visual_agent.application.tasks import TaskDefinition, TaskPlan, TaskRegistry, builtin_tasks
@@ -89,6 +90,81 @@ class TaskRegistryTests(unittest.TestCase):
         names.add("other")
         self.assertFalse(registry.supports("other"))
         self.assertEqual(registry.recovery_scope(), {"replay": frozenset({"replay.frame"})})
+
+    def test_prepare_snapshots_goal_and_action_input_before_dependency_checks(self):
+        buffer = {"frame": [1]}
+        plan = TaskPlan(buffer, (ActionSpec("replay.frame", buffer),))
+
+        def reuse_buffer():
+            buffer["frame"].append(2)
+
+        replay = replace(self.replay, prepare=Mock(return_value=plan), unavailable_reason=reuse_buffer)
+        snapshot = TaskRegistry(replay).prepare("replay", {}, 0)
+        self.assertEqual(snapshot.goal, {"frame": [1]})
+        self.assertEqual(snapshot.steps[0].input, {"frame": [1]})
+
+    def test_service_uses_runtime_registry_and_rejects_inconsistent_bindings(self):
+        registry = TaskRegistry(self.replay)
+        other = TaskRegistry(replace(self.replay, executor=Mock()))
+        runtime = build_runtime(registry, self.path, verifier=registry.verify)
+        self.addCleanup(runtime.shutdown)
+        with self.assertRaises(ValueError):
+            AgentService(runtime, registry=other)
+        with self.assertRaises(ValueError):
+            AgentService(build_runtime(registry, self.path, verifier=other.verify))
+        self.assertFalse(self.path.exists())
+        service = AgentService(runtime)
+        self.assertIs(service.registry, registry)
+        self.assertEqual(service.create({}, None, 0)["task_type"], "replay")
+
+    @patch("visual_agent.application.tasks.vision_available", return_value=True)
+    def test_legacy_executor_only_recovers_and_submits_supported_actions(self, _available):
+        pending = self.queue("navigate", GRID_STEP)
+        runtime = build_runtime(MockActionExecutor(), self.path)
+        self.addCleanup(runtime.shutdown)
+        service = AgentService(runtime)
+        before = service.describe(pending)
+        self.assertEqual(service.create({}, None, 0)["status"], TaskState.SUCCEEDED)
+        self.assertEqual(service.describe(pending), before)
+        with self.assertRaises(InvalidTransition):
+            service.create({}, None, 0, task_type="navigate")
+        self.assertEqual(len(runtime.list_tasks()), 2)
+
+    def test_optional_import_failure_does_not_block_other_tasks(self):
+        key = self.queue("replay", "replay.frame")
+        unavailable = Mock(side_effect=ImportError("optional library missing"))
+        service = self.service(builtin_tasks(replace(self.replay, unavailable_reason=unavailable)))
+        before = service.describe(key)
+        self.assertEqual(service.create({}, None, 0)["status"], TaskState.SUCCEEDED)
+        self.assertEqual(service.describe(key), before)
+        with self.assertRaisesRegex(RuntimeError, "optional library missing"):
+            service.create({}, None, 0, task_type="replay")
+
+    def test_invalid_plan_cannot_trigger_startup_dispatch(self):
+        key = self.queue("demo", "observe")
+        for goal, step in (
+            ({"score": float("inf")}, ActionSpec("replay.frame")),
+            ({}, ActionSpec("replay.frame", {"position": (1, 2)})),
+            ({}, ActionSpec("replay.frame", {"score": float("nan")})),
+            ({}, ActionSpec("replay.frame", max_attempts=2**63)),
+        ):
+            with self.subTest(goal=goal, step=step):
+                prepare = Mock(return_value=TaskPlan(goal, (step,)))
+                service = self.service(builtin_tasks(replace(self.replay, prepare=prepare)))
+                with self.assertRaises(ValueError):
+                    service.create({}, None, 0, task_type="replay")
+                service.runtime.shutdown()
+                self.assertEqual(service.runtime.get_task(key).status, TaskState.QUEUED)
+                self.assertEqual(len(service.runtime.list_tasks()), 1)
+
+    def test_legacy_action_with_same_request_and_task_type_is_a_conflict(self):
+        old = self.queue("demo", "legacy.move")
+        local = self.queue("demo", "observe")
+        service = self.service()
+        with self.assertRaises(InvalidTransition):
+            service.create({}, service.describe(old)["request_id"], 0)
+        self.assertIsNone(service.last_id)
+        self.assertEqual(service.runtime.get_task(local).status, TaskState.QUEUED)
 
     def test_only_compatible_plans_start_and_interrupted_foreign_actions_remain_untouched(self):
         queued = self.queue("replay", "replay.frame")

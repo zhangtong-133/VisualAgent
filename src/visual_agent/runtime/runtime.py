@@ -34,6 +34,14 @@ class AgentRuntime:
             logger=logger, claim_session=claim_session,
         )
 
+    @property
+    def executor(self) -> ActionExecutor:
+        return self._scheduler.executor
+
+    @property
+    def verifier(self) -> ActionVerifier | None:
+        return self._scheduler.recovery.verifier
+
     def start(self, *, recovery_scope: RecoveryScope | None = None) -> None:
         """首次启动可限定接手的任务类型和动作类型，已启动的会话不重复扫描。"""
         self._scheduler.start(recovery_scope)
