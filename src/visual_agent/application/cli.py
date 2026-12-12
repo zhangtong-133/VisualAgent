@@ -125,25 +125,29 @@ _COMMAND_ERRORS = (KeyError, ValueError, RuntimeError, OSError, sqlite3.Error)
 
 def _session(service: AgentService) -> None:
     parser = _parser(interactive=True)
+    terminal = sys.stdin.isatty()
     service.runtime.start()
     _print(service.runtime_status(True))
-    if sys.stdin.isatty():
+    if terminal:
         print("输入 task -h 查看命令，last 表示最近提交的任务，exit 退出。", file=sys.stderr)
     while True:
+        if terminal:
+            print("agent> ", end="", file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line or line.strip() == "exit":
+            return
+        if not line.strip():
+            continue
         try:
-            if sys.stdin.isatty():
-                print("agent> ", end="", file=sys.stderr, flush=True)
-            line = sys.stdin.readline()
-            if not line or line.strip() == "exit":
-                return
-            if not line.strip():
-                continue
             args = parser.parse_args(shlex.split(line))
             _print(_dispatch(service, args))
-        except SystemExit:
-            # argparse 的帮助和参数错误只结束当前命令，保留正在运行的任务。
-            continue
+        except SystemExit as error:
+            # 帮助命令可以继续。管道遇到错误必须停止，防止后续 last 误操作上一项任务。
+            if error.code and not terminal:
+                raise
         except _COMMAND_ERRORS as error:
+            if not terminal:
+                raise
             _error(error)
 
 

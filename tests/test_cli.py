@@ -5,12 +5,16 @@ import os
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Timer
+from unittest.mock import patch
 from uuid import uuid4
 
 from visual_agent.adapters.mock_executor import MockActionExecutor
+from visual_agent.application.cli import main
 from visual_agent.bootstrap import build_runtime
 
 
@@ -82,14 +86,40 @@ class CliTests(unittest.TestCase):
             self.assertIn("操作被拒绝", result.stderr)
         self.assertEqual(self.query("task", "status", task["task_id"]), task)
 
-    def test_interactive_control_survives_parse_errors(self):
+    def test_terminal_accepts_corrections_after_a_parse_error(self):
+        commands = StringIO("task create --goal bad-json\ntask list\nexit\n")
+        output, errors = StringIO(), StringIO()
+        with (
+            patch.object(commands, "isatty", return_value=True),
+            patch.object(sys, "stdin", commands),
+            redirect_stdout(output), redirect_stderr(errors),
+        ):
+            code = main(["--db", str(self.path), "runtime", "start"])
+        self.assertEqual(code, 0)
+        self.assertIn("JSON", errors.getvalue())
+        self.assertEqual(json.loads(output.getvalue().splitlines()[-1]), [])
+
+    def test_pipe_stops_before_last_can_cancel_the_wrong_task(self):
+        result = self.invoke("runtime", "start", code=2, stdin="\n".join([
+            "task create --delay-ms 300", "task pause last",
+            "task create --goal bad-json", "task cancel last", "exit",
+        ]))
+        self.assertIn("JSON", result.stderr)
+        original, = self.query("task", "list")
+        self.assertEqual(original["status"], "PAUSED")
+
+    def test_pipe_propagates_command_errors(self):
+        for command, code in ((f"task status {uuid4()}", 3), ("task create --delay-ms -1", 2)):
+            with self.subTest(command=command):
+                self.invoke("runtime", "start", code=code, stdin=f"{command}\ntask create\n")
+                self.assertEqual(self.query("task", "list"), [])
+
+    def test_piped_task_controls(self):
         result = self.invoke("runtime", "start", stdin="\n".join([
-            "task create --goal bad-json",
             """task create --goal '{"target":"中文 目标"}' --delay-ms 300""",
             "task pause last", "task resume last", "task cancel last",
             "task status last", "runtime wait", "exit",
         ]))
-        self.assertIn("JSON", result.stderr)
         ready, first, paused, resumed, cancelled, current, idle = map(json.loads, result.stdout.splitlines())
         self.assertEqual(ready["status"], "RUNNING")
         self.assertEqual(first["goal"], {"target": "中文 目标"})
