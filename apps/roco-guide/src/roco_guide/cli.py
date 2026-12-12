@@ -36,6 +36,23 @@ def _parser() -> argparse.ArgumentParser:
     )
     demo = commands.add_parser("demo", allow_abbrev=False, help="用合成地标和模拟箭头验证回放")
     demo.add_argument("--export", type=Path, help="将演示样本保留在新目录，方便制作清单")
+    compare = commands.add_parser("compare", allow_abbrev=False, help="对照小地图 ORB、边缘和混合定位")
+    source = compare.add_mutually_exclusive_group(required=True)
+    source.add_argument("--demo", action="store_true", help="使用合成小地图序列")
+    source.add_argument("--manifest", type=Path, help="本地小地图清单 minimap.json")
+    compare.add_argument("--export", type=Path, help="把合成对照样本导出到新目录")
+    compare.add_argument("--demo-seed", type=int, help="合成地形随机种子，默认 42")
+    compare.add_argument("--demo-scale", type=float, help="合成底图比例，默认 1")
+    compare.add_argument("--details", action="store_true", help="附带逐帧判定和定位误差")
+    video = commands.add_parser("extract", allow_abbrev=False, help="将本地录像转换为待标注的小地图样本")
+    video.add_argument("--video", required=True, type=Path, help="本地录像路径")
+    video.add_argument("--reference", required=True, type=Path, help="同一区域的底图")
+    video.add_argument("--region", required=True, type=int, nargs=4, metavar=("X", "Y", "W", "H"),
+                       help="小地图的正方形区域，原录像像素坐标")
+    video.add_argument("--output", required=True, type=Path, help="保存抽帧和清单的新目录")
+    video.add_argument("--interval-ms", default=200, type=int, help="抽帧间隔，默认 200 毫秒")
+    video.add_argument("--scale", default=1.0, type=float, help="每个小地图像素对应的底图像素数")
+    video.add_argument("--seed", nargs=2, type=float, metavar=("X", "Y"), help="可选的底图起点")
     return parser
 
 
@@ -64,7 +81,33 @@ def _demo(directory: Path) -> dict:
     return _replay(directory / "replay.json", directory / "reference.png", GOAL, BOUNDS)
 
 
+def _compare(args: argparse.Namespace) -> dict:
+    from .minimap.benchmark import compare
+    from .minimap.demo import write_demo
+
+    if args.manifest is not None:
+        if args.export is not None or args.demo_seed is not None or args.demo_scale is not None:
+            raise ValueError("--export、--demo-seed 和 --demo-scale 只用于合成样本")
+        return compare(args.manifest, details=args.details)
+    seed = 42 if args.demo_seed is None else args.demo_seed
+    scale = 1.0 if args.demo_scale is None else args.demo_scale
+    if seed < 0:
+        raise ValueError("合成地形种子必须非负")
+    if args.export is not None:
+        args.export.mkdir(parents=True, exist_ok=False)
+        return compare(write_demo(args.export, seed, scale), details=args.details)
+    with TemporaryDirectory() as directory:
+        return compare(write_demo(Path(directory), seed, scale), details=args.details)
+
+
 def _run(args: argparse.Namespace) -> dict:
+    if args.command == "compare":
+        return _compare(args)
+    if args.command == "extract":
+        from .minimap.video import extract
+
+        return extract(args.video, args.reference, args.output, BoundingBox(*args.region),
+                       interval_ms=args.interval_ms, scale=args.scale, seed=args.seed)
     if args.command == "locate":
         frame = Frame.from_image(read_image(args.image), source="file")
         position, _ = locate(_reference(args.reference), frame)

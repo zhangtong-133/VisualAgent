@@ -51,6 +51,18 @@ def locate(reference: MapReference, frame: Frame) -> tuple[Position, Alignment]:
     return position, alignment
 
 
+def confident_cell(grid: GridMap, bounds: BoundingBox, point: Pixel) -> tuple[Cell | None, str | None]:
+    """大地图和小地图都先换算到底图坐标，误差范围跨越分格线时不强行选边。"""
+    cell = grid_cell(grid, bounds, point)
+    if cell is None:
+        return None, "outside_map"
+    x, y = point
+    for delta in (-CELL_MARGIN_PX, CELL_MARGIN_PX):
+        if grid_cell(grid, bounds, (x + delta, y + delta)) != cell:
+            return None, "uncertain_cell"
+    return cell, None
+
+
 class RouteAdvisor:
     def __init__(self, reference: MapReference, grid: GridMap, bounds: BoundingBox, goal: Cell):
         if not bounds.fits(reference.info.source_size):
@@ -65,18 +77,6 @@ class RouteAdvisor:
         self.grid = grid
         self.bounds = bounds
         self.goal = goal
-
-    def _cell(self, point: Pixel) -> tuple[Cell | None, str | None]:
-        cell = grid_cell(self.grid, self.bounds, point)
-        if cell is None:
-            return None, "outside_map"
-        # 误差范围跨越分格线时不强行选边。
-        x, y = point
-        margin = CELL_MARGIN_PX
-        for corner in ((x - margin, y - margin), (x + margin, y + margin)):
-            if grid_cell(self.grid, self.bounds, corner) != cell:
-                return None, "uncertain_cell"
-        return cell, None
 
     def _center(self, cell: Cell) -> Pixel:
         x, y = cell
@@ -93,7 +93,7 @@ class RouteAdvisor:
             return RouteHint(reason=position.reason, position=position)
 
         started = perf_counter_ns()
-        start, reason = self._cell(position.reference_pixel)
+        start, reason = confident_cell(self.grid, self.bounds, position.reference_pixel)
         times["localize"] = perf_counter_ns() - started
         if start is None:
             return RouteHint(reason=reason, position=position)
