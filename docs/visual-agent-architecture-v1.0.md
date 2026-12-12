@@ -104,6 +104,7 @@ Domain 定义业务规则，Ports 定义协作接口。Runtime 依赖这两层�
 | ADR-008 | 状态快照 + Event | 兼顾当前状态查询和历史追踪 |
 | ADR-009 | Mock Executor | 先独立验证 Runtime |
 | ADR-010 | LLM 延后引入 | 确定性执行优先 |
+| ADR-011 | 在单工作线程中同步执行动作 | 调用线程可在执行器阻塞时发出控制信号。调度器在事务提交后确认停止，具体约定见 [Runtime](modules/runtime.md#调度与控制约定) |
 
 ## 文档维护
 

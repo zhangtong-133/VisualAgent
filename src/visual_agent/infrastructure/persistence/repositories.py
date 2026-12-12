@@ -182,10 +182,14 @@ class SQLiteTaskRepository:
                 raise VersionConflict(f"Stale task snapshot: {task.task_id}")
             self.events.record(task, task_event(previous.status, task.status), task.updated_at)
 
+    def list_all(self) -> list[AgentTask]:
+        rows = self.db.execute("SELECT * FROM agent_tasks ORDER BY rowid")
+        return [_task(row) for row in rows]
+
     def list_recoverable(self) -> list[AgentTask]:
         rows = self.db.execute(
             """SELECT * FROM agent_tasks WHERE status IN (?, ?, ?, ?)
-               ORDER BY created_at, task_id""",
+               ORDER BY rowid""",
             (TaskState.QUEUED, TaskState.RUNNING, TaskState.PAUSED, TaskState.RECOVERING),
         )
         return [_task(row) for row in rows]

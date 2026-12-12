@@ -1,0 +1,21 @@
+"""在应用边界组装 SQLite、系统服务和调用方提供的执行器。"""
+
+from functools import partial
+from pathlib import Path
+
+from visual_agent.infrastructure.persistence import SQLiteUnitOfWork
+from visual_agent.infrastructure.system import SystemClock, UUIDGenerator
+from visual_agent.ports.executors import ActionExecutor
+from visual_agent.runtime.runtime import AgentRuntime
+
+
+def build_runtime(
+    executor: ActionExecutor,
+    path: str | Path = "data/agent.db",
+    *,
+    control_timeout: float = 5.0,
+) -> AgentRuntime:
+    clock = SystemClock()
+    ids = UUIDGenerator()
+    work = partial(SQLiteUnitOfWork, path, clock=clock, ids=ids)
+    return AgentRuntime(work, executor, clock=clock, ids=ids, control_timeout=control_timeout)

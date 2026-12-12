@@ -135,8 +135,17 @@ def transition_action(
     )
 
 
-def mark_uncertain(task: AgentTask, action: AgentAction, at: datetime) -> AgentTask:
+def mark_uncertain(
+    task: AgentTask,
+    action: AgentAction,
+    at: datetime,
+    *,
+    error_code: str | None = None,
+    error_message: str | None = None,
+) -> AgentTask:
     """只将任务转入恢复状态。动作保留 RUNNING，等待核实外部执行结果。"""
     if action.task_id != task.task_id or action.status != ActionState.RUNNING:
         raise InvalidTransition("Expected a running action of this task")
-    return transition_task(task, TaskState.RECOVERING, at)
+    return transition_task(
+        task, TaskState.RECOVERING, at, error_code=error_code, error_message=error_message,
+    )
