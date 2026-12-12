@@ -1,1 +1,1 @@
-"""Contracts for runtime dependencies."""
+"""运行时依赖的接口契约。"""

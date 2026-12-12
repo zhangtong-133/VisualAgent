@@ -1,1 +1,1 @@
-"""Persistence and system services."""
+"""持久化、系统时钟和标识生成等基础设施。"""

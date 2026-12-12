@@ -4,6 +4,40 @@
 
 基础设施实现[仓储与工作单元接口](ports.md)，负责 SQLite 事务、配置加载、数据库迁移和日志。系统时钟提供 UTC 时间，ID 生成器提供 UUID。表字段对应[领域模型](domain.md)，状态转换由领域层校验。
 
+## 创建任务并读取事件
+
+安装项目后运行以下 Python 代码。示例使用临时文件库，两次进入工作单元分别完成写入和重新读取。默认路径和事务约定见下方说明。
+
+```python
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from visual_agent.domain.models import AgentTask, TaskState
+from visual_agent.domain.transitions import transition_task
+from visual_agent.infrastructure.persistence import SQLiteUnitOfWork
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "demo.db"
+    now = datetime.now(UTC)
+    with SQLiteUnitOfWork(path) as work:
+        task = work.tasks.create(AgentTask(
+            task_id=uuid4(), request_id="example", task_type="demo",
+            goal={"target": "demo"}, created_at=now, updated_at=now,
+        ))
+        work.tasks.update(transition_task(task, TaskState.QUEUED, now))
+        work.commit()
+
+    with SQLiteUnitOfWork(path) as work:
+        saved = work.tasks.get(task.task_id)
+        assert (saved.status, saved.version) == (TaskState.QUEUED, 1)
+        events = work.events.list_by_task(task.task_id)
+        assert [event.event_type for event in events] == ["TaskCreated", "TaskQueued"]
+```
+
+仓储自动追加生命周期事件。每次快照写入和相关事件共用一个保存点，任一事件写入失败会撤销本次更新。工作单元退出时回滚所有尚未显式提交的更改。
+
 ## 数据库配置
 
 使用 SQLite，数据库文件：
@@ -12,15 +46,7 @@
 data/agent.db
 ```
 
-建议配置：
-
-- Foreign Keys。
-- WAL。
-- 合理的 Busy Timeout。
-- 显式事务。
-- 数据库版本迁移机制。
-
-所有时间统一使用 UTC 存储，建议使用 ISO 8601 格式。
+每次连接启用外键和 5 秒忙等待。文件库开启 WAL。工作单元通过 `BEGIN IMMEDIATE` 串行化写入，进入时检查迁移版本。迁移和版本记录原子提交，遇到更新版本的数据库时拒绝写入。时间统一以 UTC ISO 8601 存储。
 
 ## 数据表
 
@@ -62,6 +88,7 @@ CREATE TABLE agent_actions (
     started_at TEXT,
     finished_at TEXT,
     FOREIGN KEY(task_id) REFERENCES agent_tasks(task_id),
+    UNIQUE(task_id, action_id),
     UNIQUE(task_id, sequence)
 );
 ```
@@ -70,19 +97,21 @@ CREATE TABLE agent_actions (
 
 ```sql
 CREATE TABLE agent_events (
-    event_id TEXT PRIMARY KEY,
+    event_seq INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
     task_id TEXT NOT NULL,
     action_id TEXT,
     event_type TEXT NOT NULL,
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    FOREIGN KEY(task_id) REFERENCES agent_tasks(task_id)
+    FOREIGN KEY(task_id) REFERENCES agent_tasks(task_id),
+    FOREIGN KEY(task_id, action_id) REFERENCES agent_actions(task_id, action_id)
 );
 ```
 
 ### schema_migrations
 
-记录数据库 Schema 版本，确保后续升级可控。
+以整数主键 `version` 记录已应用的迁移。第 1 版建立三张业务表。事件按追加顺序 `event_seq` 查询，即使时间戳相同也有稳定顺序。动作按 `sequence` 查询，使用唯一约束自带的索引。
 
 建议索引：
 
@@ -90,11 +119,8 @@ CREATE TABLE agent_events (
 CREATE INDEX idx_tasks_status
 ON agent_tasks(status);
 
-CREATE INDEX idx_actions_task_sequence
-ON agent_actions(task_id, sequence);
-
-CREATE INDEX idx_events_task_created
-ON agent_events(task_id, created_at);
+CREATE INDEX idx_events_task_seq
+ON agent_events(task_id, event_seq);
 ```
 
 ## 幂等设计

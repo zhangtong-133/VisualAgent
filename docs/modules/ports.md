@@ -2,14 +2,15 @@
 
 [架构总览](../visual-agent-architecture-v1.0.md) · [源码目录](../../src/visual_agent/ports/) · [开发与验收](../development.md)
 
-模块之间使用 Python `Protocol` 定义同步接口。仓储协议已在 [repositories.py](../../src/visual_agent/ports/repositories.py) 中定义。其余接口是 V1.0 草案，签名将在实现阶段统一。
+模块之间使用 Python `Protocol` 定义同步接口。已实现[仓储协议](../../src/visual_agent/ports/repositories.py)和[事务、时钟与 ID 生成协议](../../src/visual_agent/ports/unit_of_work.py)。ActionExecutor 和 AgentRuntime 仍为 V1.0 草案。
 
 ## Repository
 
 ```python
 class TaskRepository(Protocol):
-    def create(self, task: AgentTask) -> None: ...
+    def create(self, task: AgentTask) -> AgentTask: ...
     def get(self, task_id: UUID) -> AgentTask | None: ...
+    def get_by_request_id(self, request_id: str) -> AgentTask | None: ...
     def update(self, task: AgentTask) -> None: ...
     def list_recoverable(self) -> list[AgentTask]: ...
 
@@ -24,19 +25,22 @@ class EventRepository(Protocol):
     def list_by_task(self, task_id: UUID) -> list[AgentEvent]: ...
 ```
 
-Repository 负责数据读写，不负责决定状态转换是否合法。
+重复创建任务按 `request_id` 返回已有任务的当前快照。Task 和 Action 仓储按领域规则校验转换并在同一事务自动追加生命周期事件。调用方仅对额外业务事件使用 `events.append`。任务版本或动作尝试次数冲突时抛出 `VersionConflict`。仓储边界使用 UUID，SQLite 适配层负责文本转换。
 
 ## UnitOfWork
 
 ```python
 class UnitOfWork(Protocol):
-    def __enter__(self): ...
+    tasks: TaskRepository
+    actions: ActionRepository
+    events: EventRepository
+    def __enter__(self) -> Self: ...
     def __exit__(self, exc_type, exc, tb): ...
     def commit(self) -> None: ...
     def rollback(self) -> None: ...
 ```
 
-Task 更新、Action 创建或更新、Event 写入可以在同一事务中完成。发生异常时整体回滚。
+一个工作单元共享同一连接。使用 `with` 进入事务，显式调用 `commit()` 提交，未提交退出或异常退出均回滚。Clock.now() 返回带时区的 UTC 时间，IDGenerator.new_id() 返回 UUID，两者都可在构造工作单元时替换。
 
 [基础设施](infrastructure.md)实现仓储和工作单元，并提供 Clock 和 IDGenerator 的具体实现，分别负责 UTC 时间和 UUID 生成。
 
