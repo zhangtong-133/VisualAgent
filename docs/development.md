@@ -13,7 +13,10 @@
 | V1.2 | 全图栅格定位和四方向最短路径 | [路径对照](../tests/test_planning.py) · [视觉集成](../tests/test_plan_vision.py) |
 | V1.3 | 内存栅格逐步验证、动态追加、绕障与恢复 | [受控导航](../tests/test_navigation.py) |
 
-## 建议的下一步
+## V1.4 架构优化
+
+- V1.4.1 已加入[依赖边界测试](../tests/test_architecture.py)和 [Windows 双环境持续集成](../.github/workflows/tests.yml)，基础安装与视觉安装分别验收。
+- V1.4.2 统一任务注册与应用调度边界，保留现有任务的执行和恢复语义。
 
 先用首个应用的只读路线提示验证[扩展边界和验收条件](assessment.md)。应用独立提供样本、标定和路线规则。以回放数据判断哪些能力值得抽到通用层。
 
