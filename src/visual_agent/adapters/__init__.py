@@ -1,1 +1,1 @@
-"""External capability adapters."""
+"""外部能力适配器。"""

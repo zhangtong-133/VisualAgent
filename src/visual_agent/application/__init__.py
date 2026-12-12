@@ -1,1 +1,1 @@
-"""Application entry points."""
+"""命令行入口与应用服务。"""

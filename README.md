@@ -1,6 +1,6 @@
 # Visual Agent Runtime
 
-面向 Windows 10/11 x64 的桌面视觉自动化运行时。当前处于 M0.1 工程初始化阶段。项目目标、模块协作和架构决策见 [V1.0 架构总览](docs/visual-agent-architecture-v1.0.md)。里程碑、测试要求与版本规划见[开发与验收](docs/development.md)。
+面向 Windows 10/11 x64 的桌面视觉自动化运行时。M0.2 已实现状态机和 SQLite 持久化，可通过 Python 接口使用。项目目标、模块协作和架构决策见 [V1.0 架构总览](docs/visual-agent-architecture-v1.0.md)。里程碑、测试要求与版本规划见[开发与验收](docs/development.md)。
 
 ## 本地运行
 
@@ -17,11 +17,11 @@ py -3.12 -m venv .venv
 
 | 包（位于 `src/visual_agent/`） | 职责与当前进度 |
 | --- | --- |
-| [`domain`](docs/modules/domain.md) | Task、Action、Event 数据模型及状态枚举 |
-| [`ports`](docs/modules/ports.md) | Task、Action、Event 的仓储协议 |
+| [`domain`](docs/modules/domain.md) | 领域模型、状态机、重试策略与异常 |
+| [`ports`](docs/modules/ports.md) | 仓储、工作单元、时钟与 ID 生成协议 |
 | [`application`](docs/modules/application.md) | CLI 入口，支持帮助和版本查询 |
 | [`runtime`](docs/modules/runtime.md) | 预留调度与任务生命周期编排 |
-| [`infrastructure`](docs/modules/infrastructure.md) | 预留 SQLite、事务和系统服务 |
+| [`infrastructure`](docs/modules/infrastructure.md) | SQLite 迁移、仓储、事务、UTC 时钟与 UUID |
 | [`adapters`](docs/modules/adapters.md) | 预留 Mock 动作执行器 |
 
-下一阶段从明确动作重试的状态与事件顺序开始，再实现状态机、SQLite 仓储和工作单元。任务拆分、依赖和验收用例见 [M0.2 开发计划](docs/development.md#状态管理与持久化)。
+可运行[创建任务并读取事件的 Python 示例](docs/modules/infrastructure.md#创建任务并读取事件)。下一阶段将接入任务控制和串行调度，详见 [M0.3 开发计划](docs/development.md#运行时与调度)。

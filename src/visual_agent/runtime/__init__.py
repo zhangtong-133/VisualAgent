@@ -1,1 +1,1 @@
-"""Task lifecycle and scheduling."""
+"""任务生命周期管理与调度。"""
