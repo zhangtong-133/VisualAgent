@@ -1,8 +1,10 @@
+import json
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -12,6 +14,7 @@ from visual_agent.domain.models import ActionState, AgentAction, AgentEvent, Age
 from visual_agent.domain.transitions import (
     InvalidTransition, RetryPolicy, mark_uncertain, transition_action, transition_task,
 )
+from visual_agent.infrastructure.logging import create_logger
 from visual_agent.infrastructure.persistence import SQLiteUnitOfWork
 from visual_agent.infrastructure.system import SystemClock, UUIDGenerator
 from visual_agent.ports.repositories import VersionConflict
@@ -71,6 +74,23 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual([e.event_type for e in events], ["TaskCreated", "TaskQueued"])
             self.assertEqual([e.payload["version"] for e in events], [0, 1])
             work.commit()
+
+    def test_rollback_does_not_emit_uncommitted_events(self):
+        stream = StringIO()
+        work = SQLiteUnitOfWork(self.path, ids=FixedIDs(), logger=create_logger(stream))
+        with work:
+            work.tasks.create(self.task)
+            work.rollback()
+        self.assertEqual(stream.getvalue(), "")
+
+        # 入队事件与创建事件共用 ID，只有保存点之前的创建事件可以输出。
+        with work:
+            work.tasks.create(self.task)
+            with self.assertRaises(sqlite3.IntegrityError):
+                work.tasks.update(transition_task(self.task, TaskState.QUEUED, self.now))
+            self.assertEqual(stream.getvalue(), "")
+            work.commit()
+        self.assertEqual(json.loads(stream.getvalue())["event_type"], "TaskCreated")
 
     def test_failed_event_cannot_commit_a_partial_snapshot(self):
         # 复用创建事件的 ID，让任务更新后的事件插入触发唯一约束。
@@ -218,10 +238,12 @@ class PersistenceTests(unittest.TestCase):
             error_code="exhausted",
         )
         # 同一次更新的第二条事件与第一条冲突，验证快照和两条事件一起回滚。
-        with SQLiteUnitOfWork(self.path, ids=FixedIDs()) as work:
+        stream = StringIO()
+        with SQLiteUnitOfWork(self.path, ids=FixedIDs(), logger=create_logger(stream)) as work:
             with self.assertRaises(sqlite3.IntegrityError):
                 work.actions.update(failed)
             work.commit()
+        self.assertEqual(stream.getvalue(), "")
         with self.uow as work:
             self.assertEqual(work.actions.get(action.action_id), running)
             self.assertEqual(work.events.list_by_task(task.task_id)[-1].event_type, "ActionStarted")

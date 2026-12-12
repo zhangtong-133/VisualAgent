@@ -6,22 +6,24 @@ from datetime import UTC, datetime
 from typing import TextIO
 
 from visual_agent.domain.models import AgentEvent
+from visual_agent.ports.logging import emit_log
 
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
+        details = getattr(record, "visual_agent", {})
         fields = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
             "module": record.module,
             "event_type": record.msg,
-            "task_id": getattr(record, "task_id", None),
-            "action_id": getattr(record, "action_id", None),
-            "message": getattr(record, "error_message", None) or record.getMessage(),
+            "task_id": details.get("task_id"),
+            "action_id": details.get("action_id"),
+            "message": details.get("error_message") or record.getMessage(),
         }
         for key in ("event_id", "attempt", "duration_ms", "outcome", "error_code", "error_message"):
-            if hasattr(record, key):
-                fields[key] = getattr(record, key)
+            if key in details:
+                fields[key] = details[key]
         return json.dumps(fields, ensure_ascii=False, default=str)
 
 
@@ -40,9 +42,8 @@ def log_event(logger: logging.Logger, event: AgentEvent) -> None:
         for key in ("attempt", "error_code", "error_message")
         if key in event.payload
     }
-    logger.info(event.event_type, extra={
-        "event_id": event.event_id,
-        "task_id": event.task_id,
-        "action_id": event.action_id,
+    emit_log(
+        logger, event.event_type, stacklevel=2,
+        event_id=event.event_id, task_id=event.task_id, action_id=event.action_id,
         **details,
-    }, stacklevel=2)
+    )

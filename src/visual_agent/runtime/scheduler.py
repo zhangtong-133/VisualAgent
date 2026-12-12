@@ -3,7 +3,7 @@
 from collections import deque
 from collections.abc import Sequence
 from copy import deepcopy
-from logging import Logger
+from logging import ERROR, Logger
 from math import isfinite
 from threading import Condition, Thread, current_thread
 from time import perf_counter
@@ -12,6 +12,7 @@ from uuid import UUID
 from visual_agent.domain.models import AgentTask, TaskState
 from visual_agent.domain.transitions import InvalidTransition
 from visual_agent.ports.executors import ActionExecutor, ActionResult, ActionSpec, Outcome
+from visual_agent.ports.logging import emit_log
 
 from .task_manager import Attempt, TaskManager
 
@@ -45,8 +46,7 @@ class Scheduler:
             worker = Thread(target=self._run, name="visual-agent-scheduler")
             worker.start()
             self._worker = worker
-            if self.logger is not None:
-                self.logger.info("RuntimeStarted")
+            emit_log(self.logger, "RuntimeStarted")
 
     def _raise_if_failed(self) -> None:
         if self._failure is not None:
@@ -141,24 +141,21 @@ class Scheduler:
         with self._changed:
             if self._worker is worker:
                 self._worker = None
-                if self.logger is not None:
-                    self.logger.info("RuntimeStopped")
+                emit_log(self.logger, "RuntimeStopped")
             self._raise_if_failed()
 
     def _execute(self, attempt: Attempt) -> ActionResult:
+        if self.logger is None:
+            return self._call_executor(attempt)
         started = perf_counter()
         result = self._call_executor(attempt)
-        if self.logger is not None:
-            action = attempt.action
-            self.logger.info("ActionExecuted", extra={
-                "task_id": action.task_id,
-                "action_id": action.action_id,
-                "attempt": action.attempt,
-                "duration_ms": round((perf_counter() - started) * 1000, 3),
-                "outcome": result.outcome,
-                "error_code": result.error_code,
-                "error_message": result.error_message,
-            })
+        action = attempt.action
+        emit_log(
+            self.logger, "ActionExecuted",
+            task_id=action.task_id, action_id=action.action_id, attempt=action.attempt,
+            duration_ms=round((perf_counter() - started) * 1000, 3),
+            outcome=result.outcome, error_code=result.error_code, error_message=result.error_message,
+        )
         return result
 
     def _call_executor(self, attempt: Attempt) -> ActionResult:
@@ -199,13 +196,12 @@ class Scheduler:
         except Exception as error:
             # 持久化失败时停止派发，保留最后一次成功提交的执行意图供恢复判断。
             with self._changed:
-                if self.logger is not None:
-                    self.logger.error("SchedulerFailed", extra={
-                        "task_id": task_id,
-                        "action_id": self._active.action.action_id if self._active else None,
-                        "error_message": str(error),
-                    })
+                action_id = self._active.action.action_id if self._active else None
                 self._failure = error
                 self._active = None
                 self._queue.clear()
                 self._changed.notify_all()
+            emit_log(
+                self.logger, "SchedulerFailed", level=ERROR,
+                task_id=task_id, action_id=action_id, error_message=str(error),
+            )

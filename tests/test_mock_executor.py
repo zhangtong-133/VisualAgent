@@ -1,20 +1,17 @@
 import json
-import sqlite3
+import logging
 import unittest
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from visual_agent.adapters.mock_executor import MockActionExecutor, demo_steps
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import ActionState, AgentAction, AgentTask, TaskState
-from visual_agent.domain.transitions import transition_task
-from visual_agent.infrastructure.logging import create_logger
-from visual_agent.infrastructure.persistence import SQLiteUnitOfWork
 from visual_agent.ports.executors import ActionSpec, ExecutionContext, Outcome
 
 
@@ -79,6 +76,39 @@ class MockRuntimeTests(unittest.TestCase):
 
     def logs(self):
         return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+    def test_host_log_fields_do_not_override_runtime_ids(self):
+        factory = logging.getLogRecordFactory()
+
+        def host_factory(*args, **kwargs):
+            record = factory(*args, **kwargs)
+            record.task_id = "host-task"
+            record.action_id = "host-action"
+            return record
+
+        self.addCleanup(logging.setLogRecordFactory, factory)
+        logging.setLogRecordFactory(host_factory)
+        task_id = self.runtime.submit(self.task, demo_steps())
+        self.runtime.wait_until_idle(5)
+        self.runtime.shutdown()
+        self.assertEqual(self.runtime.get_task(task_id).status, TaskState.SUCCEEDED)
+        self.assertNotIn("host-", self.stream.getvalue())
+        logs = self.logs()
+        self.assertIsNone(logs[-1]["task_id"])
+        created = next(row for row in logs if row["event_type"] == "TaskCreated")
+        self.assertEqual(created["task_id"], str(task_id))
+
+    def test_log_failure_does_not_interrupt_dispatch_or_result_commit(self):
+        def failing_factory(*args, **kwargs):
+            raise RuntimeError("Host logging unavailable")
+
+        self.addCleanup(logging.setLogRecordFactory, logging.getLogRecordFactory())
+        logging.setLogRecordFactory(failing_factory)
+        task_id = self.runtime.submit(self.task, demo_steps())
+        self.runtime.wait_until_idle(5)
+        self.runtime.shutdown()
+        self.assertEqual(self.runtime.get_task(task_id).status, TaskState.SUCCEEDED)
+        self.assertEqual(self.runtime.list_events(task_id)[-1].event_type, "TaskSucceeded")
 
     def test_demo_retries_one_logical_move_and_logs_committed_events(self):
         task_id = self.runtime.submit(self.task, demo_steps())
@@ -176,22 +206,3 @@ class MockRuntimeTests(unittest.TestCase):
             self.runtime.cancel(task_id)
         self.assertEqual(self.runtime.get_task(task_id).status, TaskState.CANCELLED)
         self.assertEqual(self.runtime.list_actions(task_id)[0].status, ActionState.CANCELLED)
-
-    def test_rollback_does_not_emit_uncommitted_events(self):
-        stream = StringIO()
-        logger = create_logger(stream)
-        with SQLiteUnitOfWork(self.path, logger=logger) as work:
-            work.tasks.create(self.task)
-            work.rollback()
-        self.assertEqual(stream.getvalue(), "")
-
-        # 故意让入队事件与创建事件共用 ID，只有保存点之前的创建事件可以输出。
-        ids = Mock()
-        ids.new_id.return_value = uuid4()
-        with SQLiteUnitOfWork(self.path, logger=logger, ids=ids) as work:
-            work.tasks.create(self.task)
-            with self.assertRaises(sqlite3.IntegrityError):
-                work.tasks.update(transition_task(self.task, TaskState.QUEUED, datetime.now(UTC)))
-            self.assertEqual(stream.getvalue(), "")
-            work.commit()
-        self.assertEqual(json.loads(stream.getvalue())["event_type"], "TaskCreated")
