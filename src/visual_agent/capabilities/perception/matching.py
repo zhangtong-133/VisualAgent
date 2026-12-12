@@ -51,15 +51,17 @@ def _correlation_scores(frame: Image, target: Image) -> np.ndarray:
     return cv2.matchTemplate(frame, target, cv2.TM_CCOEFF_NORMED)
 
 
-def _has_tied_match(scores: np.ndarray, box: BoundingBox, score: float) -> bool:
+def _has_second_match(scores: np.ndarray, box: BoundingBox, minimum: float) -> bool:
     # 相邻窗口可能来自同一个图标。原地排除与最佳框相交的窗口，再比较独立峰值。
     left = max(0, box.x - box.width + 1)
     top = max(0, box.y - box.height + 1)
     scores[top:box.y + box.height, left:box.x + box.width] = -np.inf
-    return float(scores.max()) >= score - TEMPLATE_TIE_TOLERANCE
+    return float(scores.max()) >= minimum
 
 
-def _template(frame: Image, target: Image, *, unique_threshold: float | None) -> _Candidate:
+def _template(
+    frame: Image, target: Image, *, threshold: float, reject_ties: bool, require_unique: bool,
+) -> _Candidate:
     height, width = target.shape[:2]
     if height > frame.shape[0] or width > frame.shape[1]:
         return _Candidate(None, None, "template_too_large")
@@ -73,8 +75,12 @@ def _template(frame: Image, target: Image, *, unique_threshold: float | None) ->
     if np.array_equal(window, target):
         score = 1.0
     box = BoundingBox(x, y, width, height)
-    if unique_threshold is not None and score >= unique_threshold:
-        if _has_tied_match(scores, box, score):
+    if (reject_ties or require_unique) and score >= threshold:
+        # 两个清晰的候选可能仅差几个像素。要求唯一时，独立候选达到阈值就暂停定位。
+        minimum = score - TEMPLATE_TIE_TOLERANCE
+        if require_unique:
+            minimum = min(minimum, threshold)
+        if _has_second_match(scores, box, minimum):
             return _Candidate(None, score, "ambiguous_match")
     return _Candidate(box, score)
 
@@ -153,7 +159,7 @@ def _fit_box(
 def observe(
     frame: Frame | Image, target: Image, *, name: str = "target",
     method: Method = "template", threshold: float | None = None,
-    reject_template_ties: bool = False,
+    reject_template_ties: bool = False, require_unique_template: bool = False,
 ) -> Observation:
     """返回当前视图内的局部坐标。多目标定位须复用同一个 Frame。"""
     validate_target(target, method)
@@ -167,8 +173,10 @@ def observe(
 
     try:
         if method == "template":
-            unique_threshold = threshold if reject_template_ties else None
-            candidate = _template(frame.pixels, target, unique_threshold=unique_threshold)
+            candidate = _template(
+                frame.pixels, target, threshold=threshold,
+                reject_ties=reject_template_ties, require_unique=require_unique_template,
+            )
         else:
             candidate = _orb(frame.pixels, target)
     except cv2.error as error:

@@ -58,6 +58,16 @@ class MatchingTests(unittest.TestCase):
         single = observe(self.target, self.target, reject_template_ties=True)
         self.assertTrue(single.found)
 
+    def test_unique_match_rejects_an_independent_candidate_above_threshold(self):
+        partial = self.frame[120:240, 320:480]
+        pair = np.hstack((partial, self.target))
+        self.assertTrue(observe(pair, self.target, reject_template_ties=True).found)
+        result = observe(pair, self.target, require_unique_template=True)
+        self.assertEqual((result.reason, result.box), ("ambiguous_match", None))
+        strict = observe(pair, self.target, require_unique_template=True, threshold=1)
+        self.assertEqual(strict.box, BoundingBox(160, 0, 160, 120))
+        self.assertTrue(observe(self.frame, self.target, require_unique_template=True).found)
+
     def test_faint_mark_is_located_on_a_bright_background(self):
         # 亮底上只有 4×4 的区域相差两个灰度级，直接计算相关系数可能丢失差值。
         target = np.full((128, 128, 3), 245, np.uint8)

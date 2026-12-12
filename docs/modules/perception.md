@@ -11,6 +11,8 @@
 
 `--threshold` 可设为 0 到 1。两种分数含义不同，都不代表概率。未命中时 `found=false`、`box=null`，用 `reason` 区分分数不足与缺少特征。读图或采集失败返回错误。
 
+模板匹配默认取最高分。调用 `observe` 时，`reject_template_ties=True` 排除并列最高分，`require_unique_template=True` 还会排除其他达到门槛的独立候选。两种检查都忽略与最佳框相交的窗口，避免将同一图标重复计数。
+
 ## 帧与坐标
 
 [Frame](../../src/visual_agent/capabilities/perception/frame.py) 接收 BGR 数组时复制一次，裁剪视图共享整帧只读像素。长期保留小视图也会保留原图，记录结果时只保存不含像素的 [Observation](../../src/visual_agent/capabilities/perception/models.py)。每次采集分配新 ID，`captured_at` 为收到画面的时间，`observed_at` 为识别完成时间，均使用 UTC。屏幕采集在驱动释放前固定像素。离线回放可显式传入原始采集时间。
