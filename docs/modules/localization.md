@@ -16,4 +16,6 @@
 
 安装视觉依赖后，可用 [MapReference](../../src/visual_agent/capabilities/localization/registration.py) 缓存参考图的地标特征。`align(view)` 用 ORB 对应点和 RANSAC 估计平移、旋转及等比缩放。两张图可分别裁剪，`project` 和 `to_screen` 都使用各自原图的像素坐标。
 
+同一视图匹配多块底图可调用 `align_references(view, references, mask=...)`，只提取一次当前帧特征。可选掩码与视图等大，非零位置参与提取。`MapReference` 的 `feature_scale` 只改变地标提取尺度，投影仍使用原图坐标。`Alignment.rotation_deg` 表示从当前画面转到底图的顺时针角度。
+
 地标不足、分布过于集中或标定版本不符时停止定位。仅对有效地标包围的区域做转换，得到参考图坐标后调用 `grid_cell(grid, bounds, point)` 映射到指定栅格区域。地图的可通行性由应用提供。

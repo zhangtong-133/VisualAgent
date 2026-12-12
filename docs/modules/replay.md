@@ -4,7 +4,9 @@
 
 `plan replay --manifest replay.json` 依次解码本地图片，用同一帧匹配两个标记，按[栅格定位](localization.md)生成[单步建议](navigation.md)。默认模板匹配，有多个独立候选达到阈值时暂停提示。可用 `--method orb` 和 `--threshold` 比较[匹配方法](perception.md)。ORB 需要足够纹理，不能推断地图标定。
 
-应用自带识别逻辑时，用 `load_recording(path, templates=False)` 读取省略两个模板字段的清单，再调用 [replay_frames(recording, advise)](../../src/visual_agent/application/replay/runner.py)。回调接收已校验的 `Frame` 和以纳秒为单位的计时表，返回 [Hint](../../src/visual_agent/application/replay/report.py)。无效帧不进入回调。
+应用自带识别逻辑时，用 `load_recording(path, templates=False)` 读取省略两个模板字段的清单。若有应用专属字段，用 `read_manifest(path)` 读取并分离，剩余字段交给 `parse_recording(data, path.parent, templates=False)` 校验。
+
+[replay_frames(recording, advise)](../../src/visual_agent/application/replay/runner.py) 将有效帧和以纳秒为单位的计时表传给应用，应用返回 [Hint](../../src/visual_agent/application/replay/report.py)。无效帧跳过识别，可传入无参数的 `on_invalid` 回调清空跟踪状态。
 
 ## 样本清单
 

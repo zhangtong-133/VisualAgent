@@ -99,15 +99,22 @@ class _TemplateAdvisor:
         return hint
 
 
-def replay_frames(recording: Recording, advise: Advisor) -> dict:
-    """应用只接收校验后的当前帧与分阶段计时表，人工标注仅由报告模块读取。"""
+def replay_frames(
+    recording: Recording, advise: Advisor, *, on_invalid: Callable[[], None] | None = None,
+) -> dict:
+    """应用只接收校验后的帧。无效帧可通知有状态的跟踪器清空历史，不传递标注。"""
     reader = _Reader(recording)
     report = Report()
     for sample, expected in recording.frames:
         times = {}
         started = perf_counter_ns()
         item = reader.read(sample, times)
-        hint = advise(item, times) if isinstance(item, Frame) else item
+        if isinstance(item, Frame):
+            hint = advise(item, times)
+        else:
+            if on_invalid is not None:
+                on_invalid()
+            hint = item
         times["total"] = perf_counter_ns() - started
         report.record(hint, expected, times)
         # 下一帧解码前释放上一帧，避免循环变量额外保留整幅像素。

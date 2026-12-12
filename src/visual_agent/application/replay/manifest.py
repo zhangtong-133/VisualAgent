@@ -107,13 +107,24 @@ def _samples(root: Path, frames: object, grid: GridMap) -> Iterator[Case]:
             raise ValueError(f"frames[{index}] {error}") from error
 
 
-def load_recording(path: Path, *, templates: bool = True) -> Recording:
-    """默认读取双模板清单。自带识别逻辑的应用可单独使用画面、地图和标注。"""
-    root = path.parent
+def read_manifest(path: Path) -> dict:
+    """应用可先取出自己的标定和标注，再把其余字段交给通用回放校验。"""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_fields)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"回放清单 JSON 无效，{error}") from error
+    if not isinstance(data, dict):
+        raise ValueError("需要 JSON 对象")
+    return data
+
+
+def load_recording(path: Path, *, templates: bool = True) -> Recording:
+    """默认读取双模板清单。自带识别逻辑的应用可单独使用画面、地图和标注。"""
+    return parse_recording(read_manifest(path), path.parent, templates=templates)
+
+
+def parse_recording(data: dict, root: Path, *, templates: bool = True) -> Recording:
+    """校验已解码的清单，图片和地图路径相对于 root。"""
     required = {"map", "calibration_id", "source_size", "max_frame_age_ms", "frames"}
     if templates:
         required.update(("start_template", "goal_template"))

@@ -2,6 +2,7 @@
 
 import unittest
 from importlib.util import find_spec
+from unittest.mock import patch
 
 if not find_spec("cv2") or not find_spec("numpy"):
     raise unittest.SkipTest("地标配准需要视觉依赖")
@@ -9,7 +10,8 @@ if not find_spec("cv2") or not find_spec("numpy"):
 import cv2
 import numpy as np
 
-from visual_agent.capabilities.localization.registration import MapReference
+from visual_agent.capabilities.localization import registration
+from visual_agent.capabilities.localization.registration import MapReference, align_references
 from visual_agent.capabilities.perception.frame import Frame
 from visual_agent.capabilities.perception.models import BoundingBox
 
@@ -24,6 +26,51 @@ def landmarks(width, height, seed=42):
 
 
 class RegistrationTests(unittest.TestCase):
+    def test_batch_extracts_once_and_preserves_original_coordinates_and_calibration(self):
+        image = landmarks(640, 360)
+        frame = Frame.from_image(image, calibration_id="A")
+        view = frame.crop(BoundingBox(130, 60, 280, 240))
+        tiles = [
+            MapReference(frame.crop(BoundingBox(80, 0, 400, 360))),
+            MapReference(Frame.from_image(image, calibration_id="B")),
+            MapReference(frame.crop(BoundingBox(110, 0, 440, 360))),
+        ]
+        mask = np.full((240, 280), 255, np.uint8)
+        with patch.object(registration, "_features", wraps=registration._features) as extract:
+            first, other, last = align_references(view, tiles, mask=mask)
+        extract.assert_called_once()
+        self.assertEqual(other.reason, "calibration_mismatch")
+        with patch.object(registration, "_features") as extract:
+            self.assertEqual(tiles[1].align(view).reason, "calibration_mismatch")
+            self.assertEqual(align_references(view, []), [])
+        extract.assert_not_called()
+        for result in (first, last):
+            self.assertEqual(result.current, view.info)
+            np.testing.assert_allclose(result.project((270, 180)), (270, 180), atol=1)
+
+    def test_feature_mask_is_local_and_survives_resizing(self):
+        frame = Frame.from_image(landmarks(1400, 800))
+        ref = MapReference(frame)
+        for invalid in (np.zeros((800, 1400)), np.zeros((1400, 800), np.uint8)):
+            with self.assertRaises(ValueError):
+                align_references(frame, [ref], mask=invalid)
+        result, = align_references(frame, [ref], mask=np.zeros((800, 1400), np.uint8))
+        self.assertEqual(result.reason, "insufficient_features")
+        self.assertIsNone(ref.align(frame).reason)
+
+    def test_reference_feature_scale_does_not_change_the_projection_coordinate_system(self):
+        frame = Frame.from_image(landmarks(800, 600))
+        tile = frame.crop(BoundingBox(137, 84, 350, 300))
+        for invalid in (False, 0, -1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                MapReference(tile, feature_scale=invalid)
+        for scale in (0.8, 1.25):
+            ref = MapReference(tile, feature_scale=scale)
+            resized = cv2.resize(tile.pixels, None, fx=scale, fy=scale)
+            result = ref.align(Frame.from_image(resized))
+            self.assertAlmostEqual(result.scale, 1 / scale, delta=0.02)
+            np.testing.assert_allclose(result.project((175 * scale, 150 * scale)), (312, 234), atol=1)
+
     def test_scale_rotation_and_independent_crops_preserve_source_coordinates(self):
         image = landmarks(1600, 900)
         ref = Frame.from_image(image).crop(BoundingBox(80, 40, 1440, 820))
@@ -35,6 +82,7 @@ class RegistrationTests(unittest.TestCase):
         alignment = reference.align(view)
         self.assertIsNone(alignment.reason)
         self.assertAlmostEqual(alignment.scale, 1 / 0.83, delta=0.02)
+        self.assertAlmostEqual(alignment.rotation_deg, 14, delta=0.4)
         self.assertEqual((alignment.current, alignment.reference), (view.info, ref.info))
         for x, y in ((560, 380), (800, 450), (900, 620)):
             screen = tuple(matrix @ (x, y, 1))
@@ -55,6 +103,7 @@ class RegistrationTests(unittest.TestCase):
             self.assertIsNone(result.project((320, 180)))
             self.assertIsNone(result.to_screen((320, 180)))
             self.assertIsNone(result.scale)
+            self.assertIsNone(result.rotation_deg)
 
     def test_local_matches_do_not_authorize_extrapolation(self):
         image = np.zeros((600, 900, 3), np.uint8)

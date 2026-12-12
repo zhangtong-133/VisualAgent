@@ -88,6 +88,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([row["reason"] for row in rows[3:5]], ["stale_frame", "calibration_mismatch"])
         self.assertEqual([rows[0]["verdict"], rows[1]["verdict"]], ["missed", "withheld"])
 
+    def test_invalid_samples_clear_state_before_the_next_checked_frame(self):
+        events = []
+
+        def advise(frame, times):
+            events.append("frame")
+            return Hint(reason="no_decision")
+
+        result = replay_frames(load_recording(self.path), advise, on_invalid=lambda: events.append("reset"))
+        self.assertEqual(events, ["frame"] * 3 + ["reset"] * 2 + ["frame"] * 2)
+        self.assertEqual(result["frames"][3]["reason"], "stale_frame")
+
     def test_age_boundary_repetition_and_out_of_order_samples(self):
         times = [(0, 200), (0, 201), (200, 199), (1, 201), (3, 200), (3, 204), (5, 205)]
         frames = [{**self.first, "captured_ms": a, "evaluated_ms": b} for a, b in times]
