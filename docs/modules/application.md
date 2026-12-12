@@ -2,7 +2,7 @@
 
 [架构总览](../visual-agent-architecture-v1.0.md) · [源码目录](../../src/visual_agent/application/) · [开发与验收](../development.md)
 
-应用层解析命令行参数，校验请求，调用应用服务并输出任务状态、事件和运行结果。应用服务通过 [AgentRuntime 接口](ports.md#agentruntime) 发起操作。任务状态由[领域规则](domain.md)约束，数据库访问与动作执行由 [Runtime](runtime.md) 协调。
+[CLI](../../src/visual_agent/application/cli.py) 解析参数并输出 JSON。`vision` 和 `plan` 直接调用能力模块。任务命令由[应用服务](../../src/visual_agent/application/service.py)校验请求，通过 [AgentRuntime](ports.md#agentruntime) 操作任务。
 
 ## 命令与输出
 
@@ -10,7 +10,7 @@
 
 | 命令 | 行为 |
 | --- | --- |
-| `task create [--type TYPE] [--goal JSON] [--request-id ID] [--delay-ms N]` | 默认 `demo`，可选 [`navigate`](adapters.md#受控导航)。目标须为 JSON 对象。省略请求 ID 时自动生成，重复 ID 返回原任务 |
+| `task create [--type TYPE] [--goal JSON] [--request-id ID] [--delay-ms N]` | 默认 `demo`，可选 [`navigate`](adapters.md#受控导航)。目标须为 JSON 对象。省略请求 ID 时自动生成，同库重复 ID 返回原任务，即使类型或目标不同 |
 | `task list`、`task status ID`、`task events ID` | 列出任务、查看任务及动作、按顺序查询事件 |
 | `task pause ID`、`task resume ID`、`task cancel ID` | 按[调度约定](runtime.md#调度与控制约定)控制任务 |
 | `runtime start`、`runtime status` | 启动交互会话、查看运行状态与任务计数 |

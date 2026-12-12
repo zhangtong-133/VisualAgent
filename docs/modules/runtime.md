@@ -4,15 +4,6 @@
 
 AgentRuntime 管理启动与关闭，TaskManager 管理任务生命周期，Scheduler 串行调度动作，Recovery 判定中断后如何继续。Runtime 使用[领域规则](domain.md)和[接口契约](ports.md)协调执行。SQL 由[基础设施](infrastructure.md)实现，具体动作交给[适配器](adapters.md)。
 
-## 第一版执行方式
-
-- 单 Runtime。
-- 单任务串行执行。
-- 单 Action Executor 调度入口。
-- 同一时刻只执行一个 Action。
-- 同步调用接口。
-- 不引入多进程和分布式调度。
-
 ## 调度与控制约定
 
 单个工作线程执行同步动作。调用线程通过条件变量提交任务和发送控制请求。调度器在同一把锁下选取动作、提交执行意图和登记当前上下文，再释放锁与数据库连接调用执行器。执行器返回后，调度器用新事务提交结果、事件和任务状态。后续步骤优先于其他排队任务。
@@ -23,88 +14,19 @@ TaskManager 领取任务时跳过已完成步骤，重试时把同一动作放�
 
 通过 `build_runtime` 创建的 Python 和 CLI 运行时共用数据库调度锁。启动扫描前加锁，关闭超时仍持锁，关闭完成或进程退出后释放。离线取消也要取得锁，查询可并行。
 
-## 任务执行流程
-
-```text
-CLI 创建任务
-     |
-     v
-Application Service
-     |
-     v
-TaskManager.submit()
-     |
-     v
-创建 Task
-     |
-     v
-SQLite 持久化
-     |
-     v
-Task 进入 QUEUED
-     |
-     v
-Scheduler 获取任务
-     |
-     v
-Task 进入 RUNNING
-     |
-     v
-提交 ActionStarted 和动作快照
-     |
-     v
-ActionExecutor 执行
-     |
-     v
-保存执行结果
-     |
-     v
-判断是否还有后续 Action
-     |
-     +---- 有：执行下一个 Action
-     |
-     +---- 无：Task SUCCEEDED
-```
-
 ## ExecutionContext
 
-ExecutionContext 是运行时对象，不作为独立业务实体持久化。
-
-```text
-ExecutionContext
-├── task_id
-├── action_id
-├── cancellation_signal
-├── pause_signal
-├── deadline
-├── retry_policy
-└── metadata
-```
-
-`deadline` 可省略，指定时须带时区。锁和控制信号不写入 SQLite，恢复时按持久化状态重建上下文。
+`ExecutionContext` 为单次尝试提供任务与动作 ID、控制信号、重试策略、可选截止时间和元数据。恢复时按持久化状态重建上下文。当前调度和核实流程未设置 `deadline`，适配器需要自行限制阻塞时间。
 
 ## 暂停和取消
 
-暂停流程：
+| 请求 | 确认边界 |
+| --- | --- |
+| 暂停或关闭 | 等当前步骤结束。有后续步骤时进入 PAUSED，最后一步成功则任务完成 |
+| 取消 | 执行器可提前确认取消。已成功的动作保留结果，任务取消后不再追加或启动步骤 |
+| 结果未知或执行器抛出异常 | 优先进入 RECOVERING，禁止直接重放 |
 
-1. 接收暂停请求。
-2. 阻止调度新的 Action。
-3. 请求当前 Executor 在安全边界停止。
-4. 保存当前执行状态。
-5. Task 转入 PAUSED。
-
-取消流程：
-
-1. 接收取消请求。
-2. 设置取消信号。
-3. 阻止新的 Action 启动。
-4. 等待当前动作安全停止。
-5. 持久化最终结果。
-6. Task 转入 CANCELLED。
-
-暂停和关闭由执行器在当前步骤结束时确认。还有后续步骤时任务进入 PAUSED，最后一步已经成功时任务直接完成。取消信号允许执行器提前返回已确认的 CANCELLED。若动作已经成功则保留其结果，取消任务并阻止后续步骤。结果未知或执行器抛出异常时优先进入 RECOVERING。
-
-控制请求默认最多等待 5 秒，可通过 `control_timeout` 配置。等待超时抛出 `TimeoutError`，已发出的信号仍有效。执行器确认前保留原快照。关闭期间拒绝提交，尚未开始的任务保留在数据库中，待下次启动调度。
+控制请求默认最多等待 5 秒。`control_timeout` 只限制等待确认的时长，超时抛出 `TimeoutError`，已发出的信号仍有效。确认前保留原快照。关闭期间拒绝提交，尚未开始的任务留待下次启动。
 
 ## 启动流程
 
@@ -121,14 +43,3 @@ ExecutionContext
 | 缺少证据、核实异常或结果无效 | 保持 `RECOVERING`，下次启动再核实 |
 
 `RecoveryChecked` 记录依据和处理决定，与核实产生的状态变化一起提交。核实本身不增加尝试次数。
-
-## 关闭流程
-
-Runtime.shutdown():
-1. 停止接收新任务。
-2. 停止新的 Action 调度。
-3. 请求当前动作安全停止。
-4. 保存检查点和执行状态。
-5. 关闭数据库连接。
-6. 释放资源。
-7. 完成进程退出。

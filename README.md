@@ -1,10 +1,12 @@
 # Visual Agent Runtime
 
-面向 Windows 10/11 x64 的桌面视觉自动化运行时。支持模拟任务和受控栅格导航，状态与事件保存在 SQLite 中。演示不会操作真实桌面。详见[架构总览](docs/visual-agent-architecture-v1.0.md)和[开发计划](docs/development.md)。
+面向 Windows 10/11 x64 的桌面视觉自动化运行时。支持模拟任务和受控栅格导航，状态与事件保存在 SQLite 中。演示不会操作真实桌面。
+
+[架构与模块索引](docs/visual-agent-architecture-v1.0.md) · [开发计划与验收](docs/development.md) · [扩展性评估](docs/assessment.md)
 
 ## 本地运行
 
-需要 Python 3.12+。在项目根目录用 PowerShell 安装并运行测试。
+需要 Python 3.12+。在项目根目录用 PowerShell 安装并运行基础测试。未安装视觉依赖时会跳过相关用例。
 
 ```powershell
 py -3.12 -m venv .venv
@@ -13,17 +15,22 @@ py -3.12 -m venv .venv
 $agent = '.\.venv\Scripts\visual-agent.exe'
 ```
 
+基础安装即可[运行模拟任务](#运行模拟任务)和[规划栅格路径](#定位与路径规划)。任务默认保存在 `data/agent.db`。不同应用建议通过 `--db` 指定独立文件，避免启动时接手其他执行器的任务。
+
 ## 视觉感知
 
-安装可选依赖后，先用同一张识别卡比较两种方法。第二条演示会旋转并放大卡片，第三条切换到 ORB 特征匹配。
+安装视觉依赖后重新运行全套测试。三条演示先匹配原图，再用模板匹配和 ORB 分别识别旋转放大的卡片。
 
 ```powershell
 .\.venv\Scripts\python -m pip install -e ".[vision]"
+.\.venv\Scripts\python -m unittest discover -s tests
 & $agent vision demo
 & $agent vision demo --rotated
 & $agent vision demo --rotated --method orb
 & $agent vision match --template .\target.png --image .\scene.png
 ```
+
+三条演示的 `found` 依次应为 `true`、`false`、`true`。第二条展示固定模板在旋转和缩放后的局限。
 
 最后一条使用自备的目标图和场景图。仅当把 `--image .\scene.png` 换成 `--screen` 时才采集主屏一帧。命令输出 JSON，不保存截图或操作桌面。如何选择算法和设置阈值见[视觉感知模块](docs/modules/perception.md)。
 
@@ -51,7 +58,7 @@ $nav.actions | ForEach-Object { $_.output } | Format-Table before, requested, af
 
 ## 运行模拟任务
 
-**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。相同 `--request-id` 返回同一任务。
+**创建与查询**　移动步骤首次失败、重试成功，三个动作的尝试次数应为 1、2、1。同一数据库内相同 `--request-id` 返回原任务，改变目标时请使用新 ID。
 
 ```powershell
 $task = & $agent task create --type demo --request-id demo-1 | ConvertFrom-Json
@@ -75,19 +82,3 @@ exit
 **中断后重启**　在单独的 PowerShell 窗口运行 `.\.venv\Scripts\visual-agent.exe --db data/restart.db runtime start`。输入 `task create --delay-ms 30000`，看到 `RUNNING` 后立即关闭该窗口。回到项目目录，重新运行同一启动命令并输入 `task list`。缺少外部回执的任务会停在 `RECOVERING`。输入 `exit` 正常退出。
 
 [命令和退出码](docs/modules/application.md) · [模拟场景](docs/modules/adapters.md#模拟场景) · [恢复策略](docs/modules/runtime.md#恢复策略)
-
-## 模块设计与实现进度
-
-| 包（位于 `src/visual_agent/`） | 职责与当前进度 |
-| --- | --- |
-| [`domain`](docs/modules/domain.md) | 领域模型、状态机、重试策略与异常 |
-| [`ports`](docs/modules/ports.md) | 执行器、仓储、工作单元、时钟与 ID 生成协议 |
-| [`application`](docs/modules/application.md) | 应用服务、单次命令和交互会话 |
-| [`runtime`](docs/modules/runtime.md) | 串行调度、任务控制、状态查询与[重启恢复](docs/modules/runtime.md#恢复策略) |
-| [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
-| [`adapters`](docs/modules/adapters.md) | 模拟动作执行器、栅格环境与导航验证 |
-| [`capabilities/perception`](docs/modules/perception.md) | 单帧采集、模板匹配与特征匹配 |
-| [`capabilities/localization`](docs/modules/localization.md) | 栅格地图、视觉定位与世界模型 |
-| [`capabilities/planning`](docs/modules/planning.md) | 四方向 A* 最短路径规划 |
-
-省略数据库路径时，任务保存在 `data/agent.db`。存储示例见[创建任务并读取事件](docs/modules/infrastructure.md#创建任务并读取事件)。

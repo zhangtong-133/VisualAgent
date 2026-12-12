@@ -1,26 +1,25 @@
 # Visual Agent Runtime 架构总览
 
-- **文档版本：** V1.0
-- **文档状态：** 第一版架构基线，已验证
-- **项目代号：** Visual Agent
-- **目标平台：** Windows 10/11 x64
-- **主要语言：** Python 3.12+
-- **架构模式：** 模块化单体（Modular Monolith）
-- **交互入口：** CLI
-- **持久化：** SQLite
-- **执行模型：** 单 Runtime、单任务串行、同步接口
+Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用 Python 3.12+ 模块化单体、CLI 和 SQLite。当前覆盖 V1.0 至 V1.3，沿用最初的总览文件名。发布包版本见 [pyproject.toml](../pyproject.toml)。
 
-Visual Agent 是面向桌面视觉自动化的通用运行时。独立命令支持感知、定位和路径规划。导航任务在受控栅格环境中执行、验证和重新规划，暂不控制真实桌面。
+[运行示例](../README.md) · [开发计划与验收](development.md) · [扩展性评估](assessment.md)
 
-本文及各模块文档描述 V1.0 的目标设计。当前实现进度见 [README](../README.md)，阶段安排、工程结构、测试要求和后续版本规划见[开发与验收](development.md)。
+## 两条调用路径
+
+| 入口 | 执行过程 | 行为边界 |
+| --- | --- | --- |
+| `vision`、`plan` | CLI 直接调用所需的感知、定位或规划函数 | 只返回观察或路径，无需任务调度与数据库 |
+| `task create`、交互会话中的任务 | 应用服务创建步骤，Runtime 调度执行器，工作单元提交快照和事件 | `demo` 模拟结果，`navigate` 仅在内存栅格中验证和重规划 |
+
+[装配入口](../src/visual_agent/bootstrap.py)接收执行器与可选核实回调，组装存储、调度锁和 Runtime。Runtime 只依赖 Domain 和 Ports。具体图像算法、地图规则、输入设备和模板留在能力模块、适配器或应用中。
 
 ## 模块导航
 
-| 模块 | 设计内容 |
+| 模块 | 职责 |
 | --- | --- |
 | [Application 应用层](modules/application.md) | CLI 命令、参数校验、应用服务与结果输出 |
 | [Runtime 运行时](modules/runtime.md) | 任务调度、执行上下文、暂停、取消与启动恢复 |
-| [Domain 领域层](modules/domain.md) | Task、Action、Event 的字段、状态机与重试规则 |
+| [Domain 领域层](modules/domain.md) | Task、Action、Event 的关系、状态机与重试规则 |
 | [Ports 接口层](modules/ports.md) | 仓储、工作单元、执行器与运行时的接口契约 |
 | [Infrastructure 基础设施](modules/infrastructure.md) | SQLite 表结构、事务、幂等、日志与系统服务 |
 | [Adapters 适配器](modules/adapters.md) | 模拟执行、受控导航与动作核实 |
@@ -28,70 +27,16 @@ Visual Agent 是面向桌面视觉自动化的通用运行时。独立命令支�
 | [Localization 定位](modules/localization.md) | 栅格地图、像素坐标转换与世界模型 |
 | [Planning 规划](modules/planning.md) | A* 搜索、路径代价与不可达原因 |
 
-## 模块如何协作
+## 一步动作的事务边界
 
-```text
-                    CLI
-                     |
-                     v
-             Application Service
-                     |
-                     v
-                AgentRuntime
-                     |
-                     v
-                 TaskManager
-                 /         \
-                v           v
-          Domain Rules   ActionExecutor
-                |           |
-                v           v
-           Repository   Mock Adapter
-                |
-                v
-              SQLite
-```
+1. 提交任务时保存目标、初始动作和入队事件。调度器选中动作，先提交执行意图。
+2. 执行器在事务外工作。受控导航读取画面、规划一步、移动并重新观察，返回结果和可选的下一步。
+3. Runtime 将本步结果、状态变化、事件和允许追加的步骤一起提交。新步骤启动时再提交自己的执行意图。
+4. 数据库无法保证外部效果只发生一次。结果未知时保留现场，按[恢复策略](modules/runtime.md#恢复策略)核实后再决定是否继续。
 
-1. 用户通过 CLI 提交目标。应用服务校验请求并调用 AgentRuntime。
-2. TaskManager 根据领域规则创建任务并入队。Scheduler 按顺序调度动作。
-3. Runtime 先通过工作单元保存执行意图，再调用 ActionExecutor。导航适配器根据画面验证结果提出下一步。
-4. Runtime 根据结果推进任务，将状态快照与事件写入同一事务。结果不确定时进入恢复流程，确认外部状态后再决定下一步。
+## 当前范围
 
-Domain 定义业务规则，Ports 定义协作接口。Runtime 依赖这两层，Infrastructure 和 Adapters 提供接口实现。
-
-## 第一版目标
-
-1. 建立通用 Agent Runtime。
-2. 建立 Task、Action、Event 核心领域模型。
-3. 实现任务生命周期管理和状态机。
-4. 实现任务、动作和事件的持久化。
-5. 实现任务暂停、恢复、取消和异常处理。
-6. 建立统一的 Action Executor 接口。
-7. 使用 Mock Executor 验证完整任务执行链路。
-8. 建立可测试、可观测、可扩展的工程结构。
-
-## 非目标
-
-第一版暂不实现：
-
-- 多 Agent 协作。
-- LLM 自主任务规划。
-- 分布式任务调度。
-- 多进程或微服务架构。
-- Pulsar、Redis 等外部基础设施。
-- 复杂桌面 GUI。
-- 大规模视觉模型训练。
-- 游戏进程内存修改、游戏协议模拟或反作弊绕过。
-
-## 架构原则
-
-1. **模块化单体：** 所有模块运行在同一个 Python 进程中，通过明确模块边界和接口解耦。
-2. **单一职责：** 每个模块只负责一个明确的业务或技术职责。
-3. **依赖倒置：** Runtime 依赖抽象接口，不直接依赖 SQLite、OpenCV 或具体执行器。
-4. **领域与基础设施分离：** Domain 不依赖数据库、操作系统和第三方框架。
-5. **状态集中管理：** Task 和 Action 的状态转换必须经过领域规则校验。
-6. **可恢复性：** 持久化关键业务状态。进程重启后识别未完成任务，并进入安全恢复流程。
-7. **渐进演进：** 只有出现明确需求时，才引入异步、多进程、分布式组件或 LLM。
+目前单进程串行执行，暂缓多 Agent、LLM、分布式服务、复杂 GUI 和大规模模型训练。项目不涉及游戏内存修改、协议模拟或绕过反作弊。
 
 ## 架构决策记录（ADR）
 
@@ -111,6 +56,4 @@ Domain 定义业务规则，Ports 定义协作接口。Runtime 依赖这两层�
 
 ## 文档维护
 
-模块内部的字段、规则和实现方案维护在对应模块文档中。跨模块接口统一维护在 [Ports](modules/ports.md)，调用方和实现方通过链接引用。新增模块时，在 `docs/modules/` 下按包名创建文档，并在上方导航和 [README](../README.md) 中添加入口。
-
-涉及模块边界、数据结构、状态转换或执行语义的重大变更，先更新相关设计，再修改代码。架构决策记录应说明原有设计、遇到的问题、新方案、选择理由、影响范围以及迁移和兼容方案。版本演进记录维护在[开发与验收](development.md)。
+本页维护模块索引与跨模块决策。模块文档解释行为和约束，字段、签名与 SQL 链接到源码。新增模块只在本页登记。修改边界或执行语义时同步更新相关契约和测试，重大决策补充原因、影响和迁移方式。

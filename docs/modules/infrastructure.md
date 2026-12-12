@@ -2,11 +2,11 @@
 
 [架构总览](../visual-agent-architecture-v1.0.md) · [源码目录](../../src/visual_agent/infrastructure/) · [开发与验收](../development.md)
 
-基础设施实现[仓储与工作单元接口](ports.md)，负责 SQLite 事务、配置加载、数据库迁移和日志。系统时钟提供 UTC 时间，ID 生成器提供 UUID。表字段对应[领域模型](domain.md)，状态转换由领域层校验。
+基础设施实现[仓储与工作单元接口](ports.md)，负责 SQLite 事务、数据库迁移和日志。系统时钟提供 UTC 时间，ID 生成器提供 UUID。表字段对应[领域模型](domain.md)，状态转换由领域层校验。
 
 ## 创建任务并读取事件
 
-安装项目后运行以下 Python 代码。示例使用临时文件库，两次进入工作单元分别完成写入和重新读取。默认路径和事务约定见下方说明。
+安装项目后运行以下 Python 代码。示例使用临时文件库，两次进入工作单元分别完成写入和重新读取。示例只测试仓储，没有创建可调度的动作。完整任务通过 [Runtime](ports.md#agentruntime) 提交。
 
 ```python
 from datetime import UTC, datetime
@@ -40,106 +40,20 @@ with TemporaryDirectory() as folder:
 
 ## 数据库配置
 
-使用 SQLite，数据库文件：
-
-```text
-data/agent.db
-```
-
-每次连接启用外键和 5 秒忙等待。文件库开启 WAL。工作单元通过 `BEGIN IMMEDIATE` 串行化写入，进入时检查迁移版本。迁移和版本记录原子提交，遇到更新版本的数据库时拒绝写入。时间统一以 UTC ISO 8601 存储。
+CLI 默认使用 `data/agent.db`。连接启用外键和 5 秒忙等待，文件库开启 WAL。工作单元进入时检查迁移，通过 `BEGIN IMMEDIATE` 取得写锁。迁移和版本记录原子提交，遇到更高版本时拒绝打开。时间以 UTC ISO 8601 存储。
 
 ## 数据表
 
-### agent_tasks
+[建表与索引](../../src/visual_agent/infrastructure/persistence/schema.py)定义列、约束和迁移版本。[持久化测试](../../tests/test_persistence.py)覆盖并发、回滚与重开。
 
-```sql
-CREATE TABLE agent_tasks (
-    task_id TEXT PRIMARY KEY,
-    request_id TEXT NOT NULL UNIQUE,
-    task_type TEXT NOT NULL,
-    goal TEXT NOT NULL,
-    status TEXT NOT NULL,
-    error_code TEXT,
-    error_message TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    version INTEGER NOT NULL DEFAULT 0
-);
-```
+| 表 | 存储约束 |
+| --- | --- |
+| `agent_tasks` | `request_id` 全库唯一，重复提交返回已有任务。更新校验版本 |
+| `agent_actions` | 任务内 `sequence` 唯一。`action_id` 标识逻辑步骤，`attempt` 标识尝试次数 |
+| `agent_events` | 按 `event_seq` 读取事件。指定动作时，外键约束动作属于该任务 |
+| `schema_migrations` | 登记已提交的迁移版本 |
 
-### agent_actions
-
-```sql
-CREATE TABLE agent_actions (
-    action_id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    action_type TEXT NOT NULL,
-    sequence INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    attempt INTEGER NOT NULL DEFAULT 0,
-    max_attempts INTEGER NOT NULL DEFAULT 1,
-    input TEXT NOT NULL,
-    output TEXT,
-    error_code TEXT,
-    error_message TEXT,
-    created_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    FOREIGN KEY(task_id) REFERENCES agent_tasks(task_id),
-    UNIQUE(task_id, action_id),
-    UNIQUE(task_id, sequence)
-);
-```
-
-### agent_events
-
-```sql
-CREATE TABLE agent_events (
-    event_seq INTEGER PRIMARY KEY,
-    event_id TEXT NOT NULL UNIQUE,
-    task_id TEXT NOT NULL,
-    action_id TEXT,
-    event_type TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(task_id) REFERENCES agent_tasks(task_id),
-    FOREIGN KEY(task_id, action_id) REFERENCES agent_actions(task_id, action_id)
-);
-```
-
-### schema_migrations
-
-以整数主键 `version` 记录已应用的迁移。第 1 版建立三张业务表。事件按追加顺序 `event_seq` 查询，即使时间戳相同也有稳定顺序。动作按 `sequence` 查询，使用唯一约束自带的索引。
-
-建议索引：
-
-```sql
-CREATE INDEX idx_tasks_status
-ON agent_tasks(status);
-
-CREATE INDEX idx_events_task_seq
-ON agent_events(task_id, event_seq);
-```
-
-## 幂等设计
-
-Task 创建：
-
-- request_id 唯一。
-- 相同 request_id 重复提交时返回已有 Task。
-- 不允许重复创建相同请求。
-
-Action 执行：
-
-- action_id 标识逻辑动作。
-- attempt 标识执行次数。
-- 外部执行前先持久化执行意图。
-- 执行结果需要持久化。
-- 结果不确定时进入恢复验证。
-
-SQLite 事务只能保证数据库内部原子性，不能保证外部动作与数据库之间的原子性。第一版必须明确这一边界。
+SQLite 事务只能保证库内原子性。外部效果须单独[核实](runtime.md#恢复策略)。
 
 ## 日志与可观测性
 
