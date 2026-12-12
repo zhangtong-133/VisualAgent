@@ -18,8 +18,9 @@
 - V1.4.1 已加入[依赖边界测试](../tests/test_architecture.py)和 [Windows 双环境持续集成](../.github/workflows/tests.yml)，基础安装与视觉安装分别验收。
 - V1.4.2 已统一[任务注册与调度范围](modules/application.md#任务注册与调度范围)。[回归测试](../tests/test_task_registry.py)覆盖跨应用队列、重启核实、请求冲突和动态追加。
 - V1.4.3 已统一[帧与坐标](modules/perception.md#帧与坐标)。[帧模型测试](../tests/test_frame.py)和[视觉规划测试](../tests/test_plan_vision.py)覆盖混帧、时效、裁剪与标定一致性。
+- V1.4.4 已分离[导航决策](modules/navigation.md)和[受控环境](modules/adapters.md#受控导航)。[脚本环境测试](../tests/test_guidance.py)覆盖回执缺失、画面冲突、时钟回退与障碍更新。
 
-下一步分离导航决策与受控环境，再用只读路线提示验证[扩展边界和验收条件](assessment.md)。应用独立提供样本、标定和路线规则。
+V1.4.5 将用离线画面回放验证[只读路线提示与性能](assessment.md#首个应用如何验收)。应用独立提供样本、标定和路线规则。
 
 ## 后续架构演进规划
 

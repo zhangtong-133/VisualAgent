@@ -26,6 +26,7 @@ Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用
 | [Perception 视觉感知](modules/perception.md) | 单帧采集、目标匹配与观察结果 |
 | [Localization 定位](modules/localization.md) | 栅格地图、像素坐标转换与世界模型 |
 | [Planning 规划](modules/planning.md) | A* 搜索、路径代价与不可达原因 |
+| [Navigation 导航](modules/navigation.md) | 单步建议与移动反馈核实 |
 
 ## 一步动作的事务边界
 

@@ -1,10 +1,11 @@
 """受控导航的一次闭环。Runtime 决定何时调度、暂停、重试或恢复。"""
 
 from datetime import UTC, datetime
+from typing import Protocol
 
 from visual_agent.capabilities.localization import Cell, WorldModel
+from visual_agent.capabilities.navigation import Feedback, Guidance
 from visual_agent.capabilities.perception import vision_available
-from visual_agent.capabilities.planning import plan_route
 from visual_agent.domain.models import AgentAction, JsonObject
 from visual_agent.ports.executors import ActionResult, ActionSpec, ExecutionContext, Outcome
 
@@ -21,8 +22,14 @@ def navigation_step(goal: JsonObject, delay_ms: int) -> ActionSpec:
     return GridState.parse({**goal, "delay_ms": delay_ms}).step()
 
 
-def _verified(world: WorldModel, expected: Cell, target: Cell) -> bool:
-    return not world.ambiguous_markers and world.start == expected and world.goal == target
+class Sandbox(Protocol):
+    """一次尝试的私有环境，丢弃实例即可撤销本次移动。"""
+
+    def observe(self) -> WorldModel: ...
+
+    def move(self, destination: Cell) -> bool | None:
+        """返回已移动、明确受阻或未收到回执。"""
+        ...
 
 
 def _stop_requested(context: ExecutionContext, delay_ms: int = 0) -> ActionResult | None:
@@ -40,8 +47,7 @@ def _stop_requested(context: ExecutionContext, delay_ms: int = 0) -> ActionResul
     return None
 
 
-def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
-    env = GridEnvironment(state)
+def _execute_step(state: GridState, env: Sandbox, context: ExecutionContext) -> ActionResult:
     # 栅格环境同步生成画面，两次观察各自限定采集窗口，避免用缓存或未来帧做决策。
     started = datetime.now(UTC)
     before = env.observe()
@@ -49,49 +55,51 @@ def _execute_step(state: GridState, context: ExecutionContext) -> ActionResult:
         return stop
     if before.frame is None or not started <= before.frame.captured_at <= datetime.now(UTC):
         return ActionResult(Outcome.FAILED, error_code="STALE_FRAME", retryable=True)
-    if before.grid != state.grid or not _verified(before, state.position, state.target):
+    if (
+        before.grid != state.grid or before.ambiguous_markers
+        or before.start != state.position or before.goal != state.target
+    ):
         return ActionResult(Outcome.FAILED, error_code="LOCALIZATION_FAILED", retryable=True)
 
-    route = plan_route(before)
-    output: JsonObject = {"before": list(state.position), "planned_cost": route.cost}
-    if not route.found:
-        return ActionResult(Outcome.FAILED, output, error_code="UNREACHABLE")
-    if route.cost == 0:
+    guidance = Guidance(before)
+    output: JsonObject = {"before": list(state.position), "planned_cost": guidance.route.cost}
+    if guidance.arrived:
         return ActionResult(Outcome.SUCCEEDED, {
             **output, "feedback": "arrived", "after": list(state.position), "verified": True,
         })
+    requested = guidance.next_cell
+    if requested is None:
+        return ActionResult(Outcome.FAILED, output, error_code="UNREACHABLE")
 
     if stop := _stop_requested(context, state.delay_ms):
         return stop
-    requested = route.path[1]
     moved = env.move(requested)
     verification_started = datetime.now(UTC)
     after = env.observe()
     if stop := _stop_requested(context):
         return stop
-    # 即使位置看起来没有变化，也不能用移动前的旧画面证明受阻。
-    if (
-        after.frame is None
-        or after.frame.frame_id == before.frame.frame_id
-        or not verification_started <= after.frame.captured_at <= datetime.now(UTC)
-    ):
-        return ActionResult(Outcome.FAILED, output, error_code="STALE_FRAME", retryable=True)
-    if after.grid != before.grid or not before.frame.same_view(after.frame):
-        return ActionResult(Outcome.FAILED, output, error_code="VIEW_MISMATCH", retryable=True)
-    expected = requested if moved else state.position
+    feedback = guidance.verify(
+        after, moved=moved, observed_since=verification_started, now=datetime.now(UTC),
+    )
+    if feedback in (Feedback.STALE_FRAME, Feedback.VIEW_MISMATCH):
+        return ActionResult(Outcome.FAILED, output, error_code=feedback.name, retryable=True)
     output.update(requested=list(requested), after=list(after.start) if after.start is not None else None)
-    output["verified"] = _verified(after, expected, state.target)
-    if not output["verified"]:
+    blocked = feedback == Feedback.BLOCKED
+    # 沙箱的隐藏障碍是确定的。既不能把临时失败写成墙，也不能提交站在障碍上的快照。
+    if feedback == Feedback.UNCONFIRMED or blocked != (requested in state.hidden):
         # 环境是本次尝试的私有副本。验证失败时丢弃副本，重试仍从原快照开始。
-        return ActionResult(Outcome.FAILED, output, error_code="VERIFICATION_FAILED", retryable=True)
+        return ActionResult(
+            Outcome.FAILED, {**output, "verified": False}, error_code="VERIFICATION_FAILED", retryable=True,
+        )
 
-    if expected == state.target:
-        return ActionResult(Outcome.SUCCEEDED, {**output, "feedback": "arrived"})
-    output["feedback"] = "moved" if moved else "blocked"
+    output.update(verified=True, feedback=feedback.value)
+    if feedback == Feedback.ARRIVED:
+        return ActionResult(Outcome.SUCCEEDED, output)
     if state.remaining == 1:
         return ActionResult(Outcome.FAILED, output, error_code="STEP_LIMIT")
     # 每次只提交下一次决策的快照，暂停或崩溃后不会沿旧路线继续走。
-    following = state.advance(expected, None if moved else requested)
+    position = state.position if blocked else requested
+    following = state.advance(position, requested if blocked else None)
     return ActionResult(Outcome.SUCCEEDED, output, next_action=following.step())
 
 
@@ -114,7 +122,7 @@ class ControlledExecutor:
         except ValueError as error:
             return ActionResult(Outcome.FAILED, error_code="INVALID_GRID", error_message=str(error))
         try:
-            return _execute_step(state, context)
+            return _execute_step(state, GridEnvironment(state), context)
         except ImportError:
             return ActionResult(Outcome.UNKNOWN, error_code="VISION_UNAVAILABLE")
 

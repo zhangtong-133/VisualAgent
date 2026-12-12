@@ -27,9 +27,9 @@
 
 `rows` 遵循[栅格约定](localization.md)。`hidden` 可省略，只有碰到障碍才更新已知地图。每次决策只走一格。动作成功表示反馈已验证，只有 `arrived` 才表示到达。地图最多 1024 格，默认最多 1024 次决策，包含受阻步骤。
 
-沙箱在移动前后各同步观察一次。复用旧帧或采集时间超出本次观察窗口时返回 `STALE_FRAME`。核实画面的来源、原图尺寸、裁剪区域、标定或地图发生变化时返回 `VIEW_MISMATCH`。两种情况都不会据此标记障碍。
+沙箱在移动前后各同步观察一次，交给[导航能力](navigation.md)核实。旧帧或采集时间超出窗口时返回 `STALE_FRAME`，视图或地图变化时返回 `VIEW_MISMATCH`。回执、画面与沙箱隐藏障碍不一致时返回 `VERIFICATION_FAILED`，不更新地图。
 
-[栅格环境](../../src/visual_agent/adapters/grid.py)用已知状态生成模拟画面，受阻时将对应格子永久标为障碍。[导航执行器](../../src/visual_agent/adapters/navigation.py)每次尝试使用独立内存副本，验证失败时丢弃副本，单步最多尝试 3 次。重启时仅 `sandbox.grid_step` 可根据未提交的结果确认该步没有持久化效果。外部动作仍须查询独立回执。
+[栅格环境](../../src/visual_agent/adapters/grid.py)用已知状态生成模拟画面。[导航执行器](../../src/visual_agent/adapters/navigation.py)每次尝试使用独立内存副本，只有核实受阻后才将隐藏障碍写入下一步快照。验证失败时丢弃副本，单步最多尝试 3 次。重启时仅 `sandbox.grid_step` 可根据未提交的结果确认该步没有持久化效果。外部动作仍须查询独立回执。
 
 ## 扩展适配器
 
