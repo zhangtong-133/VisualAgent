@@ -123,6 +123,7 @@ TaskCancelled
 ActionCreated
 ActionStarted
 ActionSucceeded
+ActionAttemptFailed
 ActionFailed
 ActionCancelled
 ActionRetryScheduled
@@ -184,29 +185,33 @@ RECOVERING -> CANCELLED
 - 暂停和取消需要与正在执行的 Action 协调。
 - RECOVERING 不能直接等同于重试；必须先确认外部动作状态。
 
+任务首次运行记录 `TaskStarted`，从暂停或恢复状态继续记录 `TaskResumed`。后续转换保留首次启动时间。每次合法转换生成版本加一的新快照，写入时校验原版本。非法转换抛出 `InvalidTransition`。
+
 ## Action 状态机
 
 ```text
 CREATED -> RUNNING
+RUNNING -> RETRY_PENDING
+RETRY_PENDING -> RUNNING
 RUNNING -> SUCCEEDED
 RUNNING -> FAILED
 RUNNING -> CANCELLED
 ```
 
-Action 失败后，由 Runtime 根据 RetryPolicy 决定是否重试。
+确认失败后，RetryPolicy 只对允许重试且尚有预算的动作安排重试。逻辑动作进入 `RETRY_PENDING`，保留错误和尝试次数。再次启动时更新本次开始时间、清除上次错误并增加计数。不可重试或耗尽预算时进入终态 `FAILED`。
 
-```text
-Action FAILED
-    |
-    v
-检查 attempt < max_attempts
-    |
-    +-- 是：安排下一次尝试
-    |
-    +-- 否：Task 按策略失败或进入人工处理
-```
+以下各路径使用同一 `action_id`，最多尝试两次。创建时记录 `ActionCreated`，计数为 0。首次启动记录 `ActionStarted`，计数为 1。
 
-结果不确定时，不能直接当作普通 FAILED 并无条件重试。必须先进入恢复验证流程。
+| 后续步骤 | 动作状态 | attempt | 依次追加的事件 |
+| --- | --- | --- | --- |
+| 首次成功 | SUCCEEDED | 1 | ActionSucceeded |
+| 首次失败，可重试 | RETRY_PENDING | 1 | ActionAttemptFailed、ActionRetryScheduled |
+| 实际再次启动 | RUNNING | 2 | ActionStarted |
+| 第二次成功 | SUCCEEDED | 2 | ActionSucceeded |
+| 第二次失败 | FAILED | 2 | ActionAttemptFailed、ActionFailed |
+| 任一次结果未知 | RUNNING | 保持原值 | 仅将所属运行中任务转入 RECOVERING，记录 TaskRecovering |
+
+结果未知时等待核实，禁止启动下一次尝试。成功、最终失败和取消的动作均不可再次启动。
 
 ## 状态机不变量
 

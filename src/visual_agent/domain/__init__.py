@@ -1,1 +1,1 @@
-"""Domain entities and rules."""
+"""任务、动作、事件及其领域规则。"""

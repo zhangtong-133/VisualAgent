@@ -21,6 +21,7 @@ class TaskState(StrEnum):
 class ActionState(StrEnum):
     CREATED = "CREATED"
     RUNNING = "RUNNING"
+    RETRY_PENDING = "RETRY_PENDING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -28,6 +29,8 @@ class ActionState(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AgentTask:
+    """任务快照。request_id 用于提交去重，version 用于识别过期写入。"""
+
     task_id: UUID
     request_id: str
     task_type: str
@@ -48,6 +51,8 @@ class AgentTask:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AgentAction:
+    """同一逻辑动作重试时沿用 action_id，attempt 只统计已开始的尝试。"""
+
     action_id: UUID
     task_id: UUID
     action_type: str
@@ -70,6 +75,8 @@ class AgentAction:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AgentEvent:
+    """追加式事件记录。任务级事件的 action_id 为空。"""
+
     event_id: UUID
     task_id: UUID
     event_type: str
