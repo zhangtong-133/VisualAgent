@@ -8,10 +8,29 @@ from uuid import UUID
 
 from visual_agent.domain.models import ActionState, AgentAction, AgentTask, TaskState
 from visual_agent.domain.transitions import (
-    InvalidTransition, mark_uncertain, transition_action, transition_task,
+    InvalidTransition, RetryPolicy, mark_uncertain, transition_action, transition_task,
 )
 from visual_agent.ports.executors import ActionResult, ActionSpec, ExecutionContext, Outcome
 from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
+
+
+def resolve_action(
+    action: AgentAction, result: ActionResult, now: datetime,
+    *, retry_policy: RetryPolicy, cancelled: bool = False,
+) -> AgentAction:
+    """首次执行和重启核实共用同一套重试规则。未确认的动作保留原执行意图。"""
+    if result.outcome == Outcome.UNKNOWN:
+        return action
+    if result.outcome == Outcome.SUCCEEDED:
+        target = ActionState.SUCCEEDED
+    elif result.outcome == Outcome.CANCELLED:
+        target = ActionState.CANCELLED
+    else:
+        target = retry_policy.after_failure(action, retryable=result.retryable and not cancelled)
+    return transition_action(
+        action, target, now, output=result.output,
+        error_code=result.error_code, error_message=result.error_message,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,41 +42,27 @@ class Attempt:
     context: ExecutionContext
     remaining: deque[AgentAction]
 
-    def _action_state(self, result: ActionResult, cancelled: bool) -> ActionState:
-        if result.outcome == Outcome.SUCCEEDED:
-            return ActionState.SUCCEEDED
-        if result.outcome == Outcome.CANCELLED:
-            return ActionState.CANCELLED
-        if result.outcome == Outcome.FAILED:
-            return self.context.retry_policy.after_failure(
-                self.action, retryable=result.retryable and not cancelled,
-            )
-        # 无法确认的动作保留执行意图，等待恢复流程核实。
-        return ActionState.RUNNING
-
     def resolve(self, result: ActionResult, now: datetime) -> tuple[AgentAction, AgentTask]:
         """先确认外部动作的结果，再决定任务是否继续。未知结果优先于控制请求。"""
         cancelled = self.context.cancellation_signal.is_set()
-        target = self._action_state(result, cancelled)
-        if target == ActionState.RUNNING:
+        action = resolve_action(
+            self.action, result, now, retry_policy=self.context.retry_policy, cancelled=cancelled,
+        )
+        if action.status == ActionState.RUNNING:
             recovering = mark_uncertain(
                 self.task, self.action, now,
                 error_code=result.error_code, error_message=result.error_message,
             )
             return self.action, recovering
-        action = transition_action(
-            self.action, target, now, output=result.output,
-            error_code=result.error_code, error_message=result.error_message,
-        )
         # 取消不能抹去已确认的动作效果。最后一步已完成时，暂停也不能阻止任务结束。
-        if cancelled or target == ActionState.CANCELLED:
+        if cancelled or action.status == ActionState.CANCELLED:
             task = transition_task(self.task, TaskState.CANCELLED, now)
-        elif target == ActionState.FAILED:
+        elif action.status == ActionState.FAILED:
             task = transition_task(
                 self.task, TaskState.FAILED, now,
                 error_code=result.error_code, error_message=result.error_message,
             )
-        elif target == ActionState.SUCCEEDED and not self.remaining:
+        elif action.status == ActionState.SUCCEEDED and not self.remaining:
             task = transition_task(self.task, TaskState.SUCCEEDED, now)
         elif self.context.pause_signal.is_set():
             task = transition_task(self.task, TaskState.PAUSED, now)
@@ -78,13 +83,6 @@ class TaskManager:
         self.work = work
         self.clock = clock
         self.ids = ids
-
-    def queued_ids(self) -> list[UUID]:
-        with self.work() as work:
-            return [
-                task.task_id for task in work.tasks.list_recoverable()
-                if task.status == TaskState.QUEUED
-            ]
 
     def status(self, task_id: UUID) -> TaskState:
         with self.work() as work:
@@ -131,13 +129,16 @@ class TaskManager:
         """领取和恢复时各读取一次计划。暂停后丢弃内存队列，以持久化快照为准。"""
         with self.work() as work:
             task = require_task(work, task_id)
-            if task.status not in (TaskState.QUEUED, TaskState.PAUSED):
+            if task.status not in (TaskState.QUEUED, TaskState.PAUSED, TaskState.RECOVERING):
                 return None
 
+            actions = work.actions.list_by_task(task_id)
+            # 防止过期的排队请求绕过核实，特别是无法确认效果的外部动作。
+            if any(action.status == ActionState.RUNNING for action in actions):
+                return None
             now = self.clock.now()
             task = transition_task(task, TaskState.RUNNING, now)
             work.tasks.update(task)
-            actions = work.actions.list_by_task(task_id)
             remaining = deque(action for action in actions if action.status != ActionState.SUCCEEDED)
 
             attempt = None

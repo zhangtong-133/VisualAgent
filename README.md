@@ -54,7 +54,7 @@ with TemporaryDirectory() as folder:
 | [`domain`](docs/modules/domain.md) | 领域模型、状态机、重试策略与异常 |
 | [`ports`](docs/modules/ports.md) | 执行器、仓储、工作单元、时钟与 ID 生成协议 |
 | [`application`](docs/modules/application.md) | CLI 入口，支持帮助和版本查询 |
-| [`runtime`](docs/modules/runtime.md) | 单工作线程串行调度、任务控制与状态查询 |
+| [`runtime`](docs/modules/runtime.md) | 串行调度、任务控制、状态查询与[重启恢复](docs/modules/runtime.md#恢复策略) |
 | [`infrastructure`](docs/modules/infrastructure.md) | SQLite 持久化、JSON 日志、UTC 时钟与 UUID |
 | [`adapters`](docs/modules/adapters.md) | 模拟动作执行器与三步演示任务 |
 

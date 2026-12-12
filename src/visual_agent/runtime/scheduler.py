@@ -11,20 +11,24 @@ from uuid import UUID
 
 from visual_agent.domain.models import AgentTask, TaskState
 from visual_agent.domain.transitions import InvalidTransition
-from visual_agent.ports.executors import ActionExecutor, ActionResult, ActionSpec, Outcome
+from visual_agent.ports.executors import (
+    ActionExecutor, ActionResult, ActionSpec, Outcome, checked_result,
+)
 from visual_agent.ports.logging import emit_log
 
+from .recovery import Recovery
 from .task_manager import Attempt, TaskManager
 
 
 class Scheduler:
     def __init__(
         self, manager: TaskManager, executor: ActionExecutor, control_timeout: float,
-        logger: Logger | None = None,
+        *, recovery: Recovery, logger: Logger | None = None,
     ):
         if not isfinite(control_timeout) or control_timeout <= 0:
             raise ValueError("control_timeout must be finite and positive")
         self.manager = manager
+        self.recovery = recovery
         self.executor = executor
         self.timeout = control_timeout
         self.logger = logger
@@ -40,7 +44,7 @@ class Scheduler:
             if self._worker is not None:
                 self._check_running()
                 return
-            self._queue = deque(self.manager.queued_ids())
+            self._queue = deque(self.recovery.scan())
             self._stopping = False
             self._failure = None
             worker = Thread(target=self._run, name="visual-agent-scheduler")
@@ -168,13 +172,7 @@ class Scheduler:
             # 异常可能发生在外部动作已经生效之后，不能自动当成可重试的失败。
             return ActionResult(Outcome.UNKNOWN, error_code="EXECUTOR_ERROR", error_message=str(error))
 
-        try:
-            if not isinstance(result, ActionResult):
-                raise TypeError("Executor must return ActionResult")
-            result.validate()
-        except (TypeError, ValueError, RecursionError) as error:
-            return ActionResult(Outcome.UNKNOWN, error_code="INVALID_RESULT", error_message=str(error))
-        return result
+        return checked_result(result)
 
     def _run(self) -> None:
         task_id = None

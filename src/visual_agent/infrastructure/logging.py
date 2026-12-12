@@ -8,6 +8,8 @@ from typing import TextIO
 from visual_agent.domain.models import AgentEvent
 from visual_agent.ports.logging import emit_log
 
+_EVENT_FIELDS = ("attempt", "error_code", "error_message", "outcome", "source", "decision")
+
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -21,7 +23,7 @@ class JsonFormatter(logging.Formatter):
             "action_id": details.get("action_id"),
             "message": details.get("error_message") or record.getMessage(),
         }
-        for key in ("event_id", "attempt", "duration_ms", "outcome", "error_code", "error_message"):
+        for key in ("event_id", "duration_ms", *_EVENT_FIELDS):
             if key in details:
                 fields[key] = details[key]
         return json.dumps(fields, ensure_ascii=False, default=str)
@@ -37,11 +39,7 @@ def create_logger(stream: TextIO) -> logging.Logger:
 
 def log_event(logger: logging.Logger, event: AgentEvent) -> None:
     # 只提取排查执行问题所需的字段，不把任务目标和动作输入输出写入日志。
-    details = {
-        key: event.payload[key]
-        for key in ("attempt", "error_code", "error_message")
-        if key in event.payload
-    }
+    details = {key: event.payload[key] for key in _EVENT_FIELDS if key in event.payload}
     emit_log(
         logger, event.event_type, stacklevel=2,
         event_id=event.event_id, task_id=event.task_id, action_id=event.action_id,

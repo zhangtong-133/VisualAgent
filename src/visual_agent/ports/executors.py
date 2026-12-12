@@ -1,6 +1,7 @@
 """同步执行器协议。运行时信号仅在当前执行尝试内有效。"""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -66,6 +67,21 @@ class ActionResult:
         # Python 的浮点数允许 NaN 和无穷值，标准 JSON 无法表示它们。
         fields = (self.output, self.error_code, self.error_message)
         json.dumps(fields, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+# 核实回调只查询指定动作此次尝试的外部回执，不具备重新执行的职责。
+type ActionVerifier = Callable[[AgentAction, ExecutionContext], ActionResult]
+
+
+def checked_result(result: object) -> ActionResult:
+    """执行和核实共用相同的返回值约束，格式错误时不能推断动作是否生效。"""
+    try:
+        if not isinstance(result, ActionResult):
+            raise TypeError("Expected an ActionResult")
+        result.validate()
+    except (TypeError, ValueError, RecursionError) as error:
+        return ActionResult(Outcome.UNKNOWN, error_code="INVALID_RESULT", error_message=str(error))
+    return result
 
 
 class ActionExecutor(Protocol):

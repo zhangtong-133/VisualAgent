@@ -116,6 +116,7 @@ TaskStarted
 TaskPaused
 TaskResumed
 TaskRecovering
+RecoveryChecked
 TaskSucceeded
 TaskFailed
 TaskCancelled

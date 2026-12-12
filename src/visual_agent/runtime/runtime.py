@@ -5,9 +5,10 @@ from logging import Logger
 from uuid import UUID
 
 from visual_agent.domain.models import AgentAction, AgentEvent, AgentTask
-from visual_agent.ports.executors import ActionExecutor, ActionSpec
+from visual_agent.ports.executors import ActionExecutor, ActionSpec, ActionVerifier
 from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
 
+from .recovery import Recovery
 from .scheduler import Scheduler
 from .task_manager import TaskManager
 
@@ -22,9 +23,13 @@ class AgentRuntime:
         ids: IDGenerator,
         control_timeout: float = 5.0,
         logger: Logger | None = None,
+        verifier: ActionVerifier | None = None,
     ):
         self._work = work
-        self._scheduler = Scheduler(TaskManager(work, clock, ids), executor, control_timeout, logger)
+        manager = TaskManager(work, clock, ids)
+        self._scheduler = Scheduler(
+            manager, executor, control_timeout, recovery=Recovery(manager, verifier), logger=logger,
+        )
 
     def start(self) -> None:
         self._scheduler.start()
