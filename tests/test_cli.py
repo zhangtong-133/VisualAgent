@@ -10,13 +10,16 @@ from tempfile import TemporaryDirectory
 from threading import Timer
 from uuid import uuid4
 
+from visual_agent.adapters.mock_executor import MockActionExecutor
+from visual_agent.bootstrap import build_runtime
+
 
 class CliTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / "模拟 任务.db"
-        self.command = [sys.executable, "-B", "-m", "visual_agent", "--db", str(path)]
+        self.path = Path(directory.name) / "模拟 任务.db"
+        self.command = [sys.executable, "-B", "-m", "visual_agent", "--db", str(self.path)]
         self.env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path), PYTHONIOENCODING="utf-8")
 
     def invoke(self, *args, stdin="", code=0):
@@ -110,6 +113,17 @@ class CliTests(unittest.TestCase):
         cancelled = self.query("task", "cancel", queued["task_id"])
         self.assertEqual(cancelled["status"], "CANCELLED")
         self.assertEqual([a["attempt"] for a in cancelled["actions"]], [0, 0, 0])
+
+    def test_cli_respects_python_runtime_ownership(self):
+        owner = build_runtime(MockActionExecutor(), self.path)
+        self.addCleanup(owner.shutdown)
+        owner.start()
+        self.assertEqual(self.query("runtime", "status")["status"], "RUNNING")
+        self.invoke("runtime", "start", code=4)
+        self.invoke("task", "create", code=4)
+        self.assertEqual(self.query("task", "list"), [])
+        owner.shutdown()
+        self.assertEqual(self.query("runtime", "status")["status"], "STOPPED")
 
     def test_crash_and_restart_without_replaying_an_action(self):
         # 只终止测试创建的 Python 子进程。读到 RUNNING 后，首次执行意图已经提交。

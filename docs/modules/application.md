@@ -13,8 +13,8 @@
 | `task create --type demo [--goal JSON] [--request-id ID] [--delay-ms N]` | 提交三步任务。目标须为 JSON 对象，每步可增加模拟耗时。省略请求 ID 时自动生成，重复 ID 返回原任务 |
 | `task list`、`task status ID`、`task events ID` | 列出任务、查看任务及动作、按顺序查询事件 |
 | `task pause ID`、`task resume ID`、`task cancel ID` | 按[调度约定](runtime.md#调度与控制约定)控制任务 |
-| `runtime start`、`runtime status` | 启动交互会话、查看 CLI 运行状态与任务计数 |
+| `runtime start`、`runtime status` | 启动交互会话、查看运行状态与任务计数 |
 
-单次创建和恢复命令等待调度空闲。会话内用 `last` 引用最近提交的任务，`runtime wait` 等待空闲，`exit` 等当前步骤结束后退出。每个数据库仅允许一个 CLI 调度进程，运行期间请在该会话内控制任务。其他进程可查询，不触发恢复。
+单次创建和恢复命令等待调度空闲。会话内用 `last` 引用最近提交的任务，`runtime wait` 等待空闲，`exit` 等当前步骤结束后退出。同一数据库只允许一个运行时调度，其他进程可查询。
 
 退出码为 0（命令成功）、1（运行错误）、2（参数错误）、3（任务不存在）、4（非法状态或数据库已由其他会话调度）。任务结果以 `status` 为准。

@@ -12,6 +12,7 @@ from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import ActionState, AgentTask, TaskState
 from visual_agent.domain.transitions import InvalidTransition
 from visual_agent.infrastructure.persistence.repositories import SQLiteActionRepository
+from visual_agent.infrastructure.session import SessionBusy
 from visual_agent.ports.executors import ActionResult, ActionSpec, Outcome
 
 
@@ -285,6 +286,11 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(self.executor.started.wait(3))
             with self.assertRaises(TimeoutError):
                 runtime.shutdown()
+            other = build_runtime(self.executor, self.path)
+            self.addCleanup(other.shutdown)
+            self.addCleanup(self.executor.release.set)
+            with self.assertRaises(SessionBusy):
+                other.start()
             with self.assertRaises(RuntimeError):
                 runtime.start()
             with self.assertRaises(RuntimeError):
@@ -295,6 +301,26 @@ class RuntimeTests(unittest.TestCase):
             runtime.shutdown()
         self.assertEqual(runtime.get_task(task_id).status, TaskState.PAUSED)
         self.assertEqual(self.executor.calls, [(task_id, 1)])
+
+    def test_second_runtime_cannot_recover_or_cancel_an_active_session(self):
+        active = self.submit_blocked()
+        queued = self.runtime.submit(new_task("queued"))
+        other = build_runtime(self.executor, self.path)
+        self.addCleanup(other.shutdown)
+        self.addCleanup(self.executor.release.set)
+        before = other.list_events(active)
+        with self.assertRaises(SessionBusy):
+            other.start()
+        with self.assertRaises(SessionBusy):
+            other.cancel(queued)
+        self.assertEqual(other.list_events(active), before)
+        self.assertEqual(other.get_task(queued).status, TaskState.QUEUED)
+        self.executor.release.set()
+        self.runtime.wait_until_idle(5)
+        self.runtime.shutdown()
+        other.start()
+        self.assertEqual(other.get_task(active).status, TaskState.SUCCEEDED)
+        self.assertEqual(other.get_task(queued).status, TaskState.SUCCEEDED)
 
     def test_concurrent_requests_share_one_submission(self):
         self.executor.release.set()

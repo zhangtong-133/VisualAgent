@@ -7,7 +7,6 @@ import shlex
 import sqlite3
 import sys
 from collections.abc import Sequence
-from contextlib import nullcontext
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -19,7 +18,7 @@ from visual_agent.adapters.mock_executor import MockActionExecutor
 from visual_agent.bootstrap import build_runtime
 from visual_agent.domain.models import JsonValue
 from visual_agent.domain.transitions import InvalidTransition
-from visual_agent.infrastructure.session import SessionBusy, claim_session, session_active
+from visual_agent.infrastructure.session import SessionBusy, session_active
 
 from .service import AgentService
 
@@ -161,22 +160,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     args = parser.parse_args(arguments)
     interactive = args.command == "start"
-    # 查询不启动恢复扫描，也不占用调度进程的独占锁。
-    readonly = args.command in ("status", "list", "events")
     try:
-        lock = nullcontext() if readonly else claim_session(args.db)
-        with lock:
-            runtime = build_runtime(
-                MockActionExecutor(), args.db, log_stream=sys.stderr if args.log else None,
-            )
-            service = AgentService(runtime, interactive=interactive)
-            try:
-                if interactive:
-                    _session(service)
-                else:
-                    _print(_dispatch(service, args))
-            finally:
-                runtime.shutdown(wait_for_boundary=True)
+        runtime = build_runtime(
+            MockActionExecutor(), args.db, log_stream=sys.stderr if args.log else None,
+        )
+        service = AgentService(runtime, interactive=interactive)
+        try:
+            if interactive:
+                _session(service)
+            else:
+                _print(_dispatch(service, args))
+        finally:
+            runtime.shutdown(wait_for_boundary=True)
     except _COMMAND_ERRORS as error:
         return _error(error)
     except KeyboardInterrupt:

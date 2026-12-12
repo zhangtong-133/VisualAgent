@@ -1,4 +1,4 @@
-"""同一数据库只允许一个 CLI 调度进程。进程异常退出时操作系统会释放文件锁。"""
+"""同一数据库只允许一个调度器。进程异常退出时操作系统会释放文件锁。"""
 
 import errno
 import os
@@ -13,7 +13,7 @@ else:
 
 
 class SessionBusy(RuntimeError):
-    """另一个命令行会话正在调度同一数据库。"""
+    """另一个运行时正在调度同一数据库。"""
 
 
 @contextmanager
@@ -31,7 +31,7 @@ def claim_session(database: Path) -> Iterator[None]:
         except OSError as error:
             if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                 raise
-            raise SessionBusy("数据库已有运行中的会话，请在该会话中操作") from error
+            raise SessionBusy("数据库已有运行中的调度器，请通过原运行时控制任务") from error
         yield
 
 

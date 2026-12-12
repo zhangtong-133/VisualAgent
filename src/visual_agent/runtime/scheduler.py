@@ -1,7 +1,8 @@
 """单工作线程串行调度。条件锁保护排队、动作交接和控制信号的顺序。"""
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from logging import ERROR, Logger
 from math import isfinite
@@ -19,11 +20,13 @@ from visual_agent.ports.logging import emit_log
 from .recovery import Recovery
 from .task_manager import Attempt, TaskManager
 
+type SessionFactory = Callable[[], AbstractContextManager[None]]
+
 
 class Scheduler:
     def __init__(
         self, manager: TaskManager, executor: ActionExecutor, control_timeout: float,
-        *, recovery: Recovery, logger: Logger | None = None,
+        *, recovery: Recovery, claim_session: SessionFactory, logger: Logger | None = None,
     ):
         if not isfinite(control_timeout) or control_timeout <= 0:
             raise ValueError("control_timeout must be finite and positive")
@@ -32,6 +35,8 @@ class Scheduler:
         self.executor = executor
         self.timeout = control_timeout
         self.logger = logger
+        self._claim_session = claim_session
+        self._session = ExitStack()
         self._changed = Condition()
         self._queue: deque[UUID] = deque()
         self._active: Attempt | None = None
@@ -44,12 +49,16 @@ class Scheduler:
             if self._worker is not None:
                 self._check_running()
                 return
-            self._queue = deque(self.recovery.scan())
-            self._stopping = False
-            self._failure = None
-            worker = Thread(target=self._run, name="visual-agent-scheduler")
-            worker.start()
-            self._worker = worker
+            # 扫描会把 RUNNING 判为中断，必须先取得独占权。启动失败时自动释放。
+            with ExitStack() as startup:
+                startup.enter_context(self._claim_session())
+                self._queue = deque(self.recovery.scan())
+                self._stopping = False
+                self._failure = None
+                worker = Thread(target=self._run, name="visual-agent-scheduler")
+                worker.start()
+                self._worker = worker
+                self._session = startup.pop_all()
             emit_log(self.logger, "RuntimeStarted")
 
     def _raise_if_failed(self) -> None:
@@ -98,7 +107,8 @@ class Scheduler:
         with self._changed:
             # 离线取消排队任务时不先启动工作线程，避免目标动作抢先执行。
             if self._worker is None and not self._stopping:
-                self.manager.cancel_pending(task_id)
+                with self._claim_session():
+                    self.manager.cancel_pending(task_id)
                 return
             self._check_running()
             active = self._active
@@ -153,13 +163,14 @@ class Scheduler:
             if self._active is not None:
                 self._active.context.pause_signal.set()
             self._changed.notify_all()
-        # CLI 退出前必须保持调度锁直到工作线程停止，不能在慢动作尚未确认时交给新进程。
+        # 关闭超时仍保留调度权，直到工作线程真正退出并由调用方再次确认关闭。
         worker.join(None if wait_for_boundary else self.timeout)
         if worker.is_alive():
             raise TimeoutError("Executor has not confirmed shutdown")
         with self._changed:
             if self._worker is worker:
                 self._worker = None
+                self._session.close()
                 emit_log(self.logger, "RuntimeStopped")
             self._raise_if_failed()
 

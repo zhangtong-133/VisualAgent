@@ -1,6 +1,7 @@
 """面向应用层的同步任务接口。每次操作都通过工厂获取独立工作单元。"""
 
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from logging import Logger
 from uuid import UUID
 
@@ -9,7 +10,7 @@ from visual_agent.ports.executors import ActionExecutor, ActionSpec, ActionVerif
 from visual_agent.ports.unit_of_work import Clock, IDGenerator, UnitOfWork
 
 from .recovery import Recovery
-from .scheduler import Scheduler
+from .scheduler import Scheduler, SessionFactory
 from .task_manager import TaskManager, require_task
 
 
@@ -24,11 +25,13 @@ class AgentRuntime:
         control_timeout: float = 5.0,
         logger: Logger | None = None,
         verifier: ActionVerifier | None = None,
+        claim_session: SessionFactory = nullcontext,
     ):
         self._work = work
         manager = TaskManager(work, clock, ids)
         self._scheduler = Scheduler(
-            manager, executor, control_timeout, recovery=Recovery(manager, verifier), logger=logger,
+            manager, executor, control_timeout, recovery=Recovery(manager, verifier),
+            logger=logger, claim_session=claim_session,
         )
 
     def start(self) -> None:
