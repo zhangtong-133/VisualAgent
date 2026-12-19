@@ -2,7 +2,9 @@
 
 面向 Windows 10/11 x64 的桌面视觉自动化运行时。支持模拟任务和受控栅格导航，状态与事件保存在 SQLite 中。演示不会操作真实桌面。
 
-[架构与模块索引](docs/visual-agent-architecture-v1.0.md) · [开发计划与验收](docs/development.md) · [扩展性评估](docs/assessment.md)
+[架构与模块索引](docs/visual-agent-architecture-v1.0.md) · [开发计划与验收](docs/development.md)
+
+独立应用 [洛克王国世界路线助手](apps/roco-guide/) 支持离线定位与录像抽帧。参见[资源评估与复测](docs/roco-p0.md)和[实机录制清单](docs/roco-capture.md)。
 
 ## 本地运行
 

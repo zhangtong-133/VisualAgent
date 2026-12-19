@@ -2,7 +2,7 @@
 
 Visual Agent 是面向 Windows 10/11 x64 的通用桌面视觉运行时，采用 Python 3.12+ 模块化单体、CLI 和 SQLite。总览沿用最初文件名，阶段进度见[开发计划](development.md)，发布包版本见 [pyproject.toml](../pyproject.toml)。
 
-[运行示例](../README.md) · [开发计划与验收](development.md) · [扩展性评估](assessment.md)
+[运行示例](../README.md) · [开发计划与验收](development.md)
 
 ## 两条调用路径
 
