@@ -4,7 +4,7 @@
 
 ## 地图与路线资源
 
-应用只读取本地 JSON。资源放在 `data/roco/`，按来源、版本和图层分开。LKMapTools 的路线版本 `1.0` 表示格式，点位与路线仍需取自同一次提交。
+应用读取本地点位、路线和瓦片。资源放在 `data/roco/`，按来源、版本和图层分开。LKMapTools 的路线版本 `1.0` 表示格式，点位与路线仍需取自同一次提交。
 
 | 来源 | 可用内容 | 接入要求 |
 | --- | --- | --- |
@@ -43,13 +43,16 @@
 .\.venv\Scripts\python -m pip install ".[vision]" .\apps\roco-guide
 $guide = '.\.venv\Scripts\roco-guide.exe'
 & $guide import-route --points data/roco/points.json --route data/roco/route.json --layer G --zoom 10 --tiles 23 -11 4 4 --output data/roco/segments.json
+& $guide render-map --tile-root data/roco/tiles --layer G --zoom 10 --tiles 23 -11 4 4 --points data/roco/points.json --route data/roco/route.json --output data/roco/preview.png
 & $guide compare --demo --demo-seed 42 --demo-scale 1 --details
 & $guide extract --video route.mp4 --reference map.png --region 744 24 192 192 --output data/roco/run01
 & $guide compare --manifest data/roco/run01/minimap.json --details
 ```
 
 - 导入单条 where-to-go 路线时省略 `--points`。仅检查分段时可同时省略 `--layer --zoom --tiles`。示例拼图从瓦片 (23, -11) 开始，共 4 列 4 行，每块 256 像素，不能直接套用到任意截图。
-- `segments` 保留世界坐标，仅同层且在拼图内的节点有 `pixel`。`breaks` 按从零开始的序号报告缺失、冲突、自定义点、未知图层和跨层。`duplicate_ids` 列出点位库冲突。输出文件须为新文件。
+- `segments` 保留世界坐标，仅同层且在拼图内的节点有 `pixel`。`invalid_points` 和 `duplicate_ids` 记录坏点位和冲突，引用时产生断点。`breaks` 按目标序号记录断点，闭环跨层指向 0。仅 `can_close` 为真时连接首尾。
+- `render-map` 从 `图层/缩放/X/Y.png` 读取最多 256 块瓦片，示例首块为 `data/roco/tiles/G/10/23/-11.png`。缺图或尺寸错误会终止。省略路线与点位可导出供定位使用的干净底图。输出须为新文件。
+- 预览按原始序号从 0 标注，绿色为段首、红色为段尾，黄线只连相邻可见节点。密集区域可放大缩放级别并调整瓦片范围。实测时用未标记底图核对地标。
 - `--region` 依次为录像中小地图外接正方形的左上角和宽高，示例值须按录像改。抽帧默认间隔 200 ms，框外填黑，参考底图原样保留。`--scale` 表示每个小地图像素对应的底图像素数，`--seed X Y` 是可选的底图起点。
 - 在[回放清单](modules/replay.md)的每帧添加 `"position": [x, y]` 标注底图像素，显式 `null` 表示应暂停，省略则不评分。导入的录像默认只评估定位。要评估路线，另提供覆盖底图的可通行栅格、`minimap.goal` 和逐帧 `expected`。
 - `summary.localization` 统计像素误差、覆盖率和丢失恢复。恢复时间从重新可定位的第一帧算起，未恢复单列。`summary.wrong_hint_rate` 只评价已标注帧的栅格提示。`rotation_deg` 是底图对齐角度，不代表角色朝向。
