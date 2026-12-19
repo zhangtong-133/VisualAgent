@@ -54,6 +54,14 @@ def _parser() -> argparse.ArgumentParser:
     video.add_argument("--interval-ms", default=200, type=int, help="抽帧间隔，默认 200 毫秒")
     video.add_argument("--scale", default=1.0, type=float, help="每个小地图像素对应的底图像素数")
     video.add_argument("--seed", nargs=2, type=float, metavar=("X", "Y"), help="可选的底图起点")
+    route = commands.add_parser("import-route", allow_abbrev=False, help="导入离线路线并报告断点")
+    route.add_argument("--route", required=True, type=Path, help="单条路线 JSON")
+    route.add_argument("--points", type=Path, help="LKMapTools 同版 points.json，坐标路线省略")
+    route.add_argument("--layer", help="瓦片拼图所在图层")
+    route.add_argument("--zoom", type=int, help="瓦片缩放级别")
+    route.add_argument("--tiles", type=int, nargs=4, metavar=("X", "Y", "COLS", "ROWS"),
+                       help="左上瓦片索引、列数和行数")
+    route.add_argument("--output", type=Path, help="将完整结果写入新文件，终端只显示统计")
     return parser
 
 
@@ -102,7 +110,26 @@ def _compare(args: argparse.Namespace) -> dict:
         return compare(write_demo(directory, seed, scale), details=args.details)
 
 
+def _import_route(args: argparse.Namespace) -> dict:
+    from .routes import import_route
+    from .tiles import TileRegion
+
+    region = None
+    if any(value is not None for value in (args.layer, args.zoom, args.tiles)):
+        if args.layer is None or args.zoom is None or args.tiles is None:
+            raise ValueError("--layer、--zoom 和 --tiles 须一起提供")
+        region = TileRegion(args.layer, args.zoom, *args.tiles)
+    result = import_route(args.route, args.points, region)
+    if args.output is None:
+        return result
+    with args.output.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
+    return {"output": str(args.output), "summary": result["summary"]}
+
+
 def _run(args: argparse.Namespace) -> dict:
+    if args.command == "import-route":
+        return _import_route(args)
     if args.command == "compare":
         return _compare(args)
     if args.command == "extract":

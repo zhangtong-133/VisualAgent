@@ -4,7 +4,7 @@
 
 ## 地图与路线资源
 
-先验证一个区域的底图、点位和路线能否对齐。资源保存在 `data/roco/`，按来源、版本和图层分开。当前只核对了公开数据和源码，应用尚未接入第三方资源。
+应用只读取本地 JSON。资源放在 `data/roco/`，按来源、版本和图层分开。LKMapTools 的路线版本 `1.0` 表示格式，点位与路线仍需取自同一次提交。
 
 | 来源 | 可用内容 | 接入要求 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 | [where-to-go 路线][path] | 节点自带 X、Y，可附图层和点位 ID | 图层缺失时需确认归属，跨层时分段，单独标注出入口 |
 | [LKMapTools 点位][points]与[预设路线][routes] | 点位按类别分组，坐标为字符串。路线通过顺序号和 ID 引用点位 | 跳过空类别，按同版 ID 关联，缺失或多解时报告异常。原项目的[固定偏移][offset]仅适用其底图 |
 
-核对 LKMapTools 版本 `26a5d14` 的 4,880 个点位，4 条路线的 4,345 个节点均可唯一关联。每条路线都涉及 G、B1、B2 三层。最短的「全紫眠枭之星S3」有 86 个节点、9 处相邻节点图层变化，适合先验证分段。点位顺序不能证明两点间可通行。
+用 LKMapTools 版本 `26a5d14` 的 4,880 个点位复测，4 条路线的 4,345 个节点均可唯一关联，共 167 处跨层。「全紫眠枭之星S3」的 86 个节点分为 10 段。分段只保留原顺序，通行性和底图地标对齐仍需实测。
 
 [站点授权说明](https://wiki.biligame.com/rocom/首页)标注 Wiki 数据采用 CC BY-NC-SA 4.0。使用前核对具体图片和路线的来源及授权，记录署名、版本和修改。两个项目的[代码许可][license]和[许可声明][notice]不替代素材授权。
 
@@ -42,11 +42,14 @@
 ```powershell
 .\.venv\Scripts\python -m pip install ".[vision]" .\apps\roco-guide
 $guide = '.\.venv\Scripts\roco-guide.exe'
+& $guide import-route --points data/roco/points.json --route data/roco/route.json --layer G --zoom 10 --tiles 23 -11 4 4 --output data/roco/segments.json
 & $guide compare --demo --demo-seed 42 --demo-scale 1 --details
 & $guide extract --video route.mp4 --reference map.png --region 744 24 192 192 --output data/roco/run01
 & $guide compare --manifest data/roco/run01/minimap.json --details
 ```
 
+- 导入单条 where-to-go 路线时省略 `--points`。仅检查分段时可同时省略 `--layer --zoom --tiles`。示例拼图从瓦片 (23, -11) 开始，共 4 列 4 行，每块 256 像素，不能直接套用到任意截图。
+- `segments` 保留世界坐标，仅同层且在拼图内的节点有 `pixel`。`breaks` 按从零开始的序号报告缺失、冲突、自定义点、未知图层和跨层。`duplicate_ids` 列出点位库冲突。输出文件须为新文件。
 - `--region` 依次为录像中小地图外接正方形的左上角和宽高，示例值须按录像改。抽帧默认间隔 200 ms，框外填黑，参考底图原样保留。`--scale` 表示每个小地图像素对应的底图像素数，`--seed X Y` 是可选的底图起点。
 - 在[回放清单](modules/replay.md)的每帧添加 `"position": [x, y]` 标注底图像素，显式 `null` 表示应暂停，省略则不评分。导入的录像默认只评估定位。要评估路线，另提供覆盖底图的可通行栅格、`minimap.goal` 和逐帧 `expected`。
 - `summary.localization` 统计像素误差、覆盖率和丢失恢复。恢复时间从重新可定位的第一帧算起，未恢复单列。`summary.wrong_hint_rate` 只评价已标注帧的栅格提示。`rotation_deg` 是底图对齐角度，不代表角色朝向。
