@@ -3,7 +3,8 @@
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -74,11 +75,15 @@ def _replay(manifest: Path, reference: Path, goal: Cell, bounds: BoundingBox | N
     return result
 
 
-def _demo(directory: Path) -> dict:
-    from .demo import BOUNDS, GOAL, write_demo
-
-    write_demo(directory)
-    return _replay(directory / "replay.json", directory / "reference.png", GOAL, BOUNDS)
+@contextmanager
+def _sample_directory(export: Path | None) -> Iterator[Path]:
+    """仅保留显式导出的样本，已有目录中的素材不得覆盖。"""
+    if export is not None:
+        export.mkdir(parents=True, exist_ok=False)
+        yield export
+    else:
+        with TemporaryDirectory() as directory:
+            yield Path(directory)
 
 
 def _compare(args: argparse.Namespace) -> dict:
@@ -93,11 +98,8 @@ def _compare(args: argparse.Namespace) -> dict:
     scale = 1.0 if args.demo_scale is None else args.demo_scale
     if seed < 0:
         raise ValueError("合成地形种子必须非负")
-    if args.export is not None:
-        args.export.mkdir(parents=True, exist_ok=False)
-        return compare(write_demo(args.export, seed, scale), details=args.details)
-    with TemporaryDirectory() as directory:
-        return compare(write_demo(Path(directory), seed, scale), details=args.details)
+    with _sample_directory(args.export) as directory:
+        return compare(write_demo(directory, seed, scale), details=args.details)
 
 
 def _run(args: argparse.Namespace) -> dict:
@@ -115,11 +117,11 @@ def _run(args: argparse.Namespace) -> dict:
     if args.command == "replay":
         bounds = BoundingBox(*args.bounds) if args.bounds is not None else None
         return _replay(args.manifest, args.reference, tuple(args.goal), bounds)
-    if args.export is not None:
-        args.export.mkdir(parents=True, exist_ok=False)
-        return _demo(args.export)
-    with TemporaryDirectory() as directory:
-        return _demo(Path(directory))
+    from .demo import BOUNDS, GOAL, write_demo
+
+    with _sample_directory(args.export) as directory:
+        write_demo(directory)
+        return _replay(directory / "replay.json", directory / "reference.png", GOAL, BOUNDS)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -23,7 +23,8 @@ class Tracker:
         self.orb = OrbMap(atlas, side, scale) if method != "edge" else None
         self.edge = EdgeMap(atlas, side, scale) if method != "orb" else None
         self.scale = scale
-        self.anchor = Match("seed", seed) if seed is not None else None
+        # 只有局部搜索使用人工起点，纯 ORB 每次都从全图定位。
+        self.anchor = Match("seed", seed) if self.edge and seed is not None else None
         self.confirmed_at: datetime | None = None
         self.pending: Match | None = None
         self.previous_at: datetime | None = None

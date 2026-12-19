@@ -60,21 +60,28 @@ def load_dataset(path: Path) -> Dataset:
         raise ValueError("scale 和 tolerance_px 必须是正数")
 
     # 识别器只接触校验后的 Frame。位置和场景说明留到所有决策结束后使用。
-    raw_labels = []
     frames = data.get("frames")
     if not isinstance(frames, list):
         raise ValueError("frames 必须是非空数组")
+    labels = []
+    pixels = read_image(path.parent / reference)
+    size = pixels.shape[1], pixels.shape[0]
     for index, item in enumerate(frames):
         if not isinstance(item, dict):
             raise ValueError(f"frames[{index}] 需要 JSON 对象")
-        raw_labels.append(("position" in item, item.pop("position", None), item.pop("scene", None)))
+        labelled = "position" in item
+        point = item.pop("position", None)
+        scene = item.pop("scene", None)
+        if scene is not None and not isinstance(scene, str):
+            raise ValueError(f"frames[{index}].scene 应为场景名称")
+        if point is not None:
+            point = _point(point, size, f"frames[{index}].position")
+        labels.append(Label(labelled, point, scene))
     recording = parse_recording(data, path.parent, templates=False)
     region = recording.region
     if region is None or region.width != region.height or region.width < 96:
         raise ValueError("region 需要完整小地图的正方形裁剪框，边长至少 96 像素")
-    atlas = Frame.from_image(read_image(path.parent / reference), source="reference",
-                             calibration_id=recording.grid.calibration_id)
-    size = atlas.info.size
+    atlas = Frame.from_image(pixels, source="reference", calibration_id=recording.grid.calibration_id)
     if not 96 <= region.width * scale <= min(size):
         raise ValueError("按 scale 换算的小地图边长须至少为 96 像素且不超过底图短边")
     seed = _point(config["seed"], size, "seed") if "seed" in config else None
@@ -88,11 +95,4 @@ def load_dataset(path: Path) -> Dataset:
     elif any(expected is not None for _, expected in recording.frames):
         raise ValueError("评估路线提示时须指定 minimap.goal")
 
-    labels = []
-    for index, (labelled, point, scene) in enumerate(raw_labels):
-        if scene is not None and not isinstance(scene, str):
-            raise ValueError(f"frames[{index}].scene 应为场景名称")
-        if point is not None:
-            point = _point(point, size, f"frames[{index}].position")
-        labels.append(Label(labelled, point, scene))
     return Dataset(recording, atlas, scale, seed, goal, tolerance, tuple(labels))
