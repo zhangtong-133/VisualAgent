@@ -16,7 +16,8 @@ class TileRegion:
     rows: int
 
     def __post_init__(self) -> None:
-        if not self.layer.strip() or self.columns <= 0 or self.rows <= 0:
+        object.__setattr__(self, "layer", self.layer.strip())
+        if not self.layer or self.columns <= 0 or self.rows <= 0:
             raise ValueError("图层不能为空，瓦片列数和行数必须为正")
         if not 0 <= self.zoom <= 30:
             raise ValueError("缩放级别须在 0 到 30 之间")

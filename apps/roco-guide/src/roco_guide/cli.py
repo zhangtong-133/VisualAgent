@@ -19,6 +19,7 @@ from visual_agent.capabilities.perception.sources import read_image
 
 from .guide import RouteAdvisor, locate
 from .marker import map_view
+from .output import write_new
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -122,8 +123,8 @@ def _import_route(args: argparse.Namespace) -> dict:
     result = import_route(args.route, args.points, region)
     if args.output is None:
         return result
-    with args.output.open("x", encoding="utf-8") as stream:
-        json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
+    data = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
+    write_new(args.output, data.encode("utf-8"))
     return {"output": str(args.output), "summary": result["summary"]}
 
 

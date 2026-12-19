@@ -91,6 +91,60 @@ class RouteTests(unittest.TestCase):
         for pixel in [(256, 0), (-0.1, 0), (0, 256), (0, -1)]:
             self.assertFalse(self.region.contains(*pixel))
 
+    def test_closure_requires_uninterrupted_same_layer(self):
+        for layers, can_close, changes in [
+            (["G", "G", "B1"], False, [2, 0]),
+            (["G", "B1", "G"], False, [1, 2]),
+            (["G", None, "G"], False, []),
+            ([None, "G", "G"], False, []),
+            (["G", "G", None], False, []),
+            (["G", "G", "G"], True, []),
+        ]:
+            with self.subTest(layers=layers):
+                nodes = [dict(x=i, y=i, layer=layer) for i, layer in enumerate(layers)]
+                route = self.write("loop", dict(name="loop", closed=True, nodes=nodes))
+                result = import_route(route)
+                self.assertEqual(result["can_close"], can_close)
+                self.assertEqual([b["order"] for b in result["breaks"]
+                                  if b["reason"] == "layer_change"], changes)
+                if 0 in changes:
+                    self.assertEqual(result["breaks"][-1]["from"], "B1")
+                    self.assertEqual(result["breaks"][-1]["to"], "G")
+
+    def test_bad_entries_are_isolated_and_still_count_as_duplicates(self):
+        bad = point("C")
+        bad["point"]["lat"] = "nan"
+        points = self.write("index", {"a": [point("A"), point("B", None), bad, None,
+                                            point("D", ""), point("D")]})
+        valid = import_route(self.write("route", preset("A")), points)
+        self.assertEqual(valid["summary"]["resolved"], 1)
+        self.assertEqual(len(valid["invalid_points"]), 4)
+        self.assertEqual(valid["duplicate_ids"], ["D"])
+        result = import_route(self.write("route", preset("A", "B", "A", "C", "D")), points)
+        self.assertEqual([b["reason"] for b in result["breaks"]],
+                         ["missing_layer", "invalid_point", "duplicate_id"])
+        self.assertEqual(len(result["segments"]), 2)
+
+    def test_region_layer_normalized(self):
+        region = TileRegion(" G ", 10, -1, 0, 1, 1)
+        self.assertEqual(region, self.region)
+        result = import_route(self.write("route", preset("A")), self.points, region)
+        self.assertEqual(result["summary"]["projected"], 1)
+
+    def test_failed_export_can_retry_without_cleanup(self):
+        route = self.write("xy", dict(name=chr(0xd800), nodes=[dict(x=0, y=0, layer="G")]))
+        output = self.root / "out.json"
+        args = ["import-route", "--route", str(route), "--output", str(output)]
+        before = set(self.root.iterdir())
+        with redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+            self.assertEqual(main(args), 2)
+            self.assertEqual(set(self.root.iterdir()), before)
+            self.write("xy", dict(name="ok", nodes=[dict(x=0, y=0, layer="G")]))
+            self.assertEqual(main(args), 0)
+            original = output.read_bytes()
+            self.assertEqual(main(args), 1)
+            self.assertEqual(output.read_bytes(), original)
+
     def test_cli_output_and_invalid_region(self):
         output = self.root / "result.json"
         args = ["import-route", "--route", str(self.write("route", preset("A"))),
