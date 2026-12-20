@@ -75,6 +75,21 @@
 
 续跑时给 `track-global --route ...` 加 `--progress data/roco/run-01.sqlite3`。首次创建，后续使用同一文件和**下一段录制**。每次确认到达或离开重复点都会提交，`summary.start_visited` 表示恢复时的已访问数。重启后重新定位和确认，不保存录像帧号或半次确认。路线坐标、顺序、图层或跟随参数不匹配时拒绝续用。已完成的进度不会自动重置，新一轮请换新文件名。不传此选项则只在内存中运行。
 
+### 实时导航会话
+
+应用侧用 [NavigationSession](../apps/roco-guide/src/roco_guide/session.py) 串行处理同一来源、裁剪区域和标定的小地图帧。索引只构建一次，每次运行独占一个跟随器。输入中断时调用 `session.pause()`，恢复后重新确认位置。切换采集区域或标定时新建会话。
+
+```python
+from roco_guide.session import NavigationSession
+
+with NavigationSession(index, follower=follower, progress_path=path) as session:
+    for view in minimap_frames:
+        update = session.pause() if view is None else session.update(view)
+        print(update.mode, update.reason, update.fix, update.progress)
+```
+
+`index` 是 `GlobalIndex`，`follower` 是 `RouteFollower`，`path` 为可选 SQLite 路径。调用方提供裁剪后的 `Frame`，保留真实采集时间。匹配前后检查帧龄，默认上限 200 毫秒。离线样本用 `track-global` 保留录制时间，快速读盘时重新打时间戳会缩短允许移动的距离。
+
 ### 导航回放
 
 给下方带 `--route` 的 `track-global` 命令加 `--navigation data/roco/navigation.html`，指定新文件名。浏览器离线打开即可播放、逐帧查看、跳转到达记录或切换样区。可与 `--progress` 同用，页面只回放本段录制，进度包含此前已访问的节点。
