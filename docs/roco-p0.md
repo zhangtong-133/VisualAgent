@@ -47,6 +47,12 @@
 
 各方法在 36 帧应暂停画面中均未误报。暖色地形包围箭头时，改用双层轮廓检索后，原样区混合定位由 31/123 提升到 104/123。已知起点的两组混合测试共漏定位 39 帧，其中 31 帧在等待确认，8 帧缺少地标。
 
+### 多区域压力测试
+
+0.5.1 用 [9 个固定样区](../apps/roco-guide/benchmarks/regions.py)分别生成三种比例的模拟序列。每个样区单独定位，未测试跨区搜索。已知起点下，混合、ORB、边缘分别正确定位 951、903、702 帧（共 1,107 帧），未知起点下混合为 939 帧。各方法均无错定位，162 帧应暂停画面无误报。
+
+混合方案已知起点漏掉 156 帧，其中 137 帧等待复核。最弱的 B1 样区在 0.75 倍时仅定位 21/41 帧，15 帧缺少地标。地下暗区轨迹用于测试拒判与恢复，不代表可行走路线。
+
 ## 复测
 
 在项目根目录使用 Python 3.12 和[视觉环境](../README.md#视觉感知)。[独立应用](../apps/roco-guide/src/roco_guide/minimap/)复用通用回放和路径规划，不采集桌面或操作游戏。
@@ -56,6 +62,8 @@
 $guide = '.\.venv\Scripts\roco-guide.exe'
 & $guide import-route --points data/roco/points.json --route data/roco/route.json --layer G --zoom 10 --tiles 23 -11 4 4 --output data/roco/segments.json
 $d = 'data/roco/bwiki-s3-26a5d14'
+# 多区域复测输出每组 JSON 和汇总 CSV。缓存齐全后可去掉 --download，每次使用新输出目录。
+.\.venv\Scripts\python apps/roco-guide/benchmarks/regions.py --tile-root $d --output data/roco/stress-run --download
 & $guide cache-tiles --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --download
 & $guide render-map --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --output "$d/atlas.png"
 foreach ($s in 0.75, 1, 1.25) { & $guide compare --reference "$d/atlas.png" --demo-scale $s --details }
