@@ -42,9 +42,13 @@ class RouteFollower:
         self.corridor = corridor
         self.points = {n.order: n.point for segment in route.segments for n in segment.nodes}
         self.gaps = {b.order: b.reason for b in route.breaks if b.reason != BreakReason.LAYER_CHANGE}
-        # 断点占用原序号。闭环单圈还需最后返回起点，不复制整条路线。
+        # 断点占用原序号。闭环若已显式返回起点，保留该次访问，不再追加一次。
         self.count = route.summary["nodes"]
-        self.total = self.count + int(route.can_close)
+        self.total = self.count
+        if route.can_close:
+            first, last = self.points[0], self.points[self.count - 1]
+            if (first.x, first.y) != (last.x, last.y):
+                self.total += 1
         self.visited = 0
         self.inside = False
         self.departed = True

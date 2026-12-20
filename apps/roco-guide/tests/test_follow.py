@@ -67,6 +67,13 @@ class FollowTests(unittest.TestCase):
         done = self.reach(follower, (0, 0))
         self.assertEqual((done.status, done.visited, done.total), ("complete", 4, 4))
 
+    def test_closed_route_with_explicit_return_finishes_at_last_node(self):
+        follower = RouteFollower(self.route((0, 0, "G"), (20, 0, "G"), (0, 0, "G"), closed=True))
+        self.reach(follower, (0, 0))
+        self.assertEqual(self.reach(follower, (20, 0)).next_order, 2)
+        done = self.reach(follower, (0, 0))
+        self.assertEqual((done.status, done.total, done.reached_order), ("complete", 3, 2))
+
     def test_close_distinct_nodes_do_not_require_detour(self):
         follower = RouteFollower(self.route((0, 0, "G"), (1, 0, "G")))
         self.assertEqual(self.reach(follower, (0, 0)).visited, 1)
