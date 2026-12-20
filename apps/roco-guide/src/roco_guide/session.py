@@ -34,6 +34,7 @@ class NavigationSession:
         self._path = progress_path
         self._max_age = max_age
         self._view = None
+        self._last_evaluation: datetime | None = None
         self._stack = ExitStack()
         self._save = None
         self._active = False
@@ -76,7 +77,7 @@ class NavigationSession:
             if self._save is not None:
                 try:
                     self._save()
-                except Exception:
+                except BaseException:
                     # 写入冲突后不得继续使用内存中未提交的访问次数。
                     follower.restore(*previous)
                     self.close()
@@ -101,18 +102,26 @@ class NavigationSession:
             return self.pause("future_frame")
         if not info.is_fresh(self._max_age, now=now):
             return self.pause("stale_frame")
+        if self._last_evaluation is not None and now < self._last_evaluation:
+            return self.pause("out_of_order")
         if info.calibration_id != self._tracker.index.calibration_id:
             return self.pause("calibration_mismatch")
         if self._view is not None and not self._view.same_view(info):
             return self.pause("view_mismatch")
 
         start = perf_counter_ns()
-        result = self._tracker.locate(view)
+        try:
+            result = self._tracker.locate(view)
+        except Exception:
+            # 调用方即使捕获识别异常并继续送帧，也不能跨过失败帧累计到达确认。
+            self.pause("match_failed")
+            raise
         elapsed = perf_counter_ns() - start
-        if result.reason != "view_mismatch":
-            self._view = info
         # 全局搜索可能耗时较长。到达判断和持久化前再次检查结果时效。
         if evaluated_at is None and not info.is_fresh(self._max_age):
             self._tracker.invalidate()
             return self._advance(TrackingResult(reason="stale_frame"), elapsed)
+        if result.reason not in ("view_mismatch", "out_of_order"):
+            self._view = info
+            self._last_evaluation = now
         return self._advance(result, elapsed)

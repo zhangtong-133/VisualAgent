@@ -70,6 +70,24 @@ class SessionTests(unittest.TestCase):
             self.assertIsNotNone(update.fix)
             self.assertIsNone(update.progress)
 
+    def test_match_exception_cancels_arrival_candidate(self):
+        with NavigationSession(self.index, follower=RouteFollower(self.route)) as session:
+            self.feed(session, 0)
+            self.assertEqual(self.feed(session, 50).progress.status, "confirming")
+            with patch.object(self.index, "search_validated", side_effect=RuntimeError("定位失败")):
+                with self.assertRaisesRegex(RuntimeError, "定位失败"):
+                    self.feed(session, 100)
+            self.assertEqual(self.feed(session, 150).reason, "confirming")
+            self.assertEqual(self.feed(session, 200).progress.visited, 0)
+
+    def test_evaluation_time_cannot_regress_or_be_advanced_by_rejected_frame(self):
+        with NavigationSession(self.index) as session:
+            session.update(self.view(0), evaluated_at=self.time + timedelta(milliseconds=100))
+            self.assertEqual(self.feed(session, 50).reason, "out_of_order")
+            rejected = session.update(self.view(0), evaluated_at=self.time + timedelta(milliseconds=200))
+            self.assertEqual(rejected.reason, "out_of_order")
+            self.assertEqual(self.feed(session, 100).reason, "confirming")
+
     def test_expired_during_match_never_advances(self):
         with NavigationSession(self.index, follower=RouteFollower(self.route)) as session:
             self.feed(session, 0)
@@ -82,6 +100,18 @@ class SessionTests(unittest.TestCase):
             self.assertIsNone(update.fix)
             self.assertEqual(update.progress.visited, 0)
             self.assertEqual(self.feed(session, 150).reason, "confirming")
+
+    def test_interrupted_save_closes_session(self):
+        follower = RouteFollower(self.route)
+        with NavigationSession(self.index, follower=follower, progress_path=self.path) as session:
+            self.feed(session, 0)
+            self.feed(session, 50)
+            with patch.object(session, "_save", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.feed(session, 100)
+            self.assertEqual(follower.visited, 0)
+            with self.assertRaises(RuntimeError):
+                session.pause()
 
     def test_conflicting_session_is_closed_without_uncommitted_visit(self):
         def create(follower):
