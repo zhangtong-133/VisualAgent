@@ -16,7 +16,7 @@ from visual_agent.application.replay.manifest import parse_recording
 from visual_agent.capabilities.perception.models import BoundingBox
 from roco_guide.capture import Capture
 from roco_guide.follow import RouteFollower
-from roco_guide.live import LiveRun, Screen
+from roco_guide.live import LiveRun, Screen, Snapshot
 from roco_guide.progress import open_progress
 from roco_guide.routes import load_route
 
@@ -103,6 +103,52 @@ class LiveTests(unittest.TestCase):
             worker.join(2)
         self.assertTrue(closed.is_set())
         self.assertEqual((worker.latest.state, worker.latest.frame), ("stopped", 0))
+
+    def test_stop_during_update_never_requests_another_screen_frame(self):
+        entered, release = Event(), Event()
+        calls = []
+
+        def submit(session):
+            entered.set()
+            release.wait(2)
+            return session.pause()
+
+        def items():
+            for i in range(2):
+                calls.append(i)
+                yield Mock(submit=submit)
+
+        @contextmanager
+        def camera(*args):
+            yield items()
+
+        with patch("roco_guide.live.screen_frames", camera):
+            worker = self.start(self.screen)
+            self.assertTrue(entered.wait(2))
+            worker.request("stopped")
+            release.set()
+            worker.join(2)
+        self.assertEqual(calls, [0])
+        self.assertEqual(worker.latest.state, "stopped")
+
+    def test_late_pause_cannot_restart_and_expired_snapshot_is_hidden_immediately(self):
+        try:
+            from roco_guide.window import NavigationWindow
+        except ModuleNotFoundError as exc:
+            if exc.name in {"tkinter", "_tkinter"}:
+                self.skipTest("当前 Python 未安装 Tk")
+            raise
+        window = Mock(closing=False, stopping=False, pending=None, expired=False)
+        window.last = Snapshot("running", 2)
+        window.worker.is_alive.return_value = False
+        window.worker.latest = Snapshot("finished", 3)
+        NavigationWindow.toggle(window)
+        window.worker.request.assert_called_once_with("paused")
+        NavigationWindow.poll(window)
+        self.assertIsNone(window.pending)
+        window.worker.latest = Snapshot("running", 4, published=monotonic() - 1)
+        NavigationWindow.poll(window)
+        self.assertTrue(window.expired)
 
     def test_camera_failure_is_reported_and_can_restart(self):
         with patch("roco_guide.live.screen_frames", side_effect=RuntimeError("设备不可用")):

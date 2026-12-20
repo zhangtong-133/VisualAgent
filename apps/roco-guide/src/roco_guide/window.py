@@ -43,6 +43,7 @@ class NavigationWindow:
         self.last = Snapshot("ready")
         self.closing = False
         self.stopping = False
+        self.pending = None
         self.expired = False
         root.title(f"Roco Guide · {name}")
         root.configure(bg=INK)
@@ -118,11 +119,15 @@ class NavigationWindow:
         self.render(self.last)
 
     def toggle(self):
-        if self.stopping or self.closing:
+        if self.stopping or self.closing or self.pending:
+            return
+        # 按用户看到的按钮解释操作。线程可能已经结束，但终态还在等待下一次刷新。
+        if self.last.state in ("running", "paused"):
+            self.pending = "running" if self.last.state == "paused" else "paused"
+            self.worker.request(self.pending)
+            self.primary.configure(state="disabled")
             return
         if self.worker and self.worker.is_alive():
-            self.worker.request("running" if self.last.state == "paused" else "paused")
-            self.primary.configure(state="disabled")
             return
         self.worker = LiveRun(self.index, self.source, self.follower, self.path)
         self.map.current = next(iter(self.index.maps))
@@ -151,20 +156,19 @@ class NavigationWindow:
             return
         if worker and not self.closing:
             snap = worker.latest
-            if snap is not self.last:
+            expired = bool(snap.state == "running" and snap.published and monotonic() - snap.published > 0.6)
+            if snap is not self.last or expired != self.expired:
                 # 主线程忙碌时可能跳过失联帧，不能将前后两个位置直接连成轨迹。
                 if snap.frame > self.last.frame + 1:
                     self.map.trail.clear()
                 self.last = snap
-                self.expired = False
+                self.expired = expired
+                if snap.state == self.pending:
+                    self.pending = None
                 if snap.state in ("stopped", "error", "finished"):
                     self.stopping = False
+                    self.pending = None
                 self.render(snap)
-            elif snap.state == "running" and snap.published and not self.expired:
-                # 长时间没有新结果时，不能继续把旧位置和距离当作实时信息。
-                if monotonic() - snap.published > 0.6:
-                    self.expired = True
-                    self.render(snap)
         self.root.after(35, self.poll)
 
     def render(self, snap: Snapshot):
@@ -218,8 +222,10 @@ class NavigationWindow:
         count = f"第 {snap.frame} 帧"
         if isinstance(self.source, Recording):
             count += f"  /  共 {len(self.source.frames)} 帧"
-        self.message.configure(text=snap.error or count, fg=GOLD if snap.error else MUTED)
         if self.stopping:
+            return
+        self.message.configure(text=snap.error or count, fg=GOLD if snap.error else MUTED)
+        if self.pending:
             return
         action = {"running": "暂停", "paused": "继续", "ready": "开始导航", "starting": "启动中"}
         self.primary.configure(text=action.get(state, "再次启动"), state="disabled" if state == "starting" else "normal")

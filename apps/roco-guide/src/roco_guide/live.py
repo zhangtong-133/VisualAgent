@@ -97,6 +97,7 @@ class LiveRun(Thread):
                     # 取帧过程中收到暂停时，恢复后必须另取新画面。
                     if self._wait(session, monotonic()) > 0:
                         continue
+                # 取帧期间请求停止时，不能再提交刚刚读到的结果。
                 with self._control:
                     if self._requested == "stopped":
                         raise _Stopped
@@ -105,6 +106,9 @@ class LiveRun(Thread):
                 self.latest = Snapshot("running", self.latest.frame + 1, update, monotonic())
                 if isinstance(self.source, Screen) and update.progress.status == "complete":
                     break
+                if isinstance(self.source, Screen):
+                    # 匹配期间收到控制指令，先处理再向设备请求下一帧。
+                    self._wait(session, monotonic())
 
     def run(self) -> None:
         age = self.source.max_age if isinstance(self.source, Recording) else timedelta(milliseconds=200)
