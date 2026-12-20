@@ -52,6 +52,19 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNotNone(next(stream).view)
         self.assertAlmostEqual(self.now, 0.4)
 
+    def test_interactive_pause_shifts_all_remaining_deadlines(self):
+        def wait_until(deadline):
+            self.advance(deadline - self.now)
+            if self.now == 0.1:
+                self.advance(5)
+                return 5
+            return 0
+
+        recording = parse_recording(self.recording(0, 100, 200), self.root, templates=False)
+        stream = simulated_frames(recording, wait_until=wait_until)
+        self.assertEqual([item.reason for item in stream], [None, None, None])
+        self.assertAlmostEqual(self.now, 5.2)
+
     def test_clock_drift_does_not_generate_future_frames_or_hide_delay(self):
         data = self.recording(0, 100, 200)
         stream = simulated_frames(parse_recording(data, self.root, templates=False))

@@ -31,13 +31,21 @@ def _parser() -> argparse.ArgumentParser:
     track = commands.add_parser("track-global", allow_abbrev=False, help="回放小地图并自动切换全局搜索与局部追踪")
     track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
     track.add_argument("--simulate", action="store_true", help="按录制间隔模拟实时输入，不读取屏幕")
-    track.add_argument("--route", type=Path, help="按顺序跟随原始路线 JSON")
-    track.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
     track.add_argument("--navigation", type=Path, help="导出新的离线导航回放 HTML，需要 --route")
-    track.add_argument("--points", type=Path, help="LKMapTools 同版点位库")
-    track.add_argument("--radius", type=float, help="到达半径，默认 2 个世界单位")
-    track.add_argument("--corridor", type=float, help="偏航距离，默认 12 个世界单位")
-    for command in (search, track):
+    live = commands.add_parser("live", allow_abbrev=False, help="打开独立实时导航窗口")
+    source = live.add_mutually_exclusive_group(required=True)
+    source.add_argument("--manifest", type=Path, help="按原节奏模拟输入，不读取屏幕")
+    source.add_argument("--screen", action="store_true", help="点击开始后采集已标定的屏幕区域")
+    live.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+    live.add_argument("--source-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
+    live.add_argument("--calibration-id", help="屏幕小地图标定版本")
+    for command in (track, live):
+        command.add_argument("--route", type=Path, required=command is live, help="按顺序跟随原始路线 JSON")
+        command.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
+        command.add_argument("--points", type=Path, help="LKMapTools 同版点位库")
+        command.add_argument("--radius", type=float, help="到达半径，默认 2 个世界单位")
+        command.add_argument("--corridor", type=float, help="偏航距离，默认 12 个世界单位")
+    for command in (search, track, live):
         command.add_argument("--tile-root", type=Path, required=True)
         command.add_argument("--zoom", type=int, required=True)
         command.add_argument("--scale", type=float, help="每个小地图像素对应的底图像素数")
@@ -172,18 +180,18 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
-    if args.command in ("locate-global", "track-global"):
+    if args.command in ("locate-global", "track-global", "live"):
         from .minimap.global_search import GlobalIndex
         from .tiles import TileRegion
 
         regions = [TileRegion(layer, args.zoom, *map(int, values)) for layer, *values in args.area]
-        if args.command == "track-global":
+        if args.command in ("track-global", "live"):
             from .follow import RouteFollower
             from .minimap.auto_tracking import track_recording
             from .routes import load_route
 
             follower = None
-            if args.navigation:
+            if args.command == "track-global" and args.navigation:
                 if not args.route:
                     raise ValueError("--navigation 需要同时指定 --route")
                 if args.navigation.exists() or not args.navigation.parent.is_dir():
@@ -192,7 +200,12 @@ def _run(args: argparse.Namespace) -> dict:
                     raise ValueError("导航文件和进度文件不能相同")
             if args.route:
                 options = {key: vars(args)[key] for key in ("radius", "corridor") if vars(args)[key] is not None}
-                follower = RouteFollower(load_route(args.route, args.points), **options)
+                route = load_route(args.route, args.points)
+                follower = RouteFollower(route, **options)
+                if args.command == "live":
+                    from .live import launch
+
+                    return launch(args, regions, route.name, follower)
             elif any(value is not None for value in (args.points, args.radius, args.corridor)):
                 raise ValueError("--points、--radius 和 --corridor 需要同时指定 --route")
             report = track_recording(args.manifest, args.tile_root, regions, args.scale,

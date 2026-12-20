@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter_ns
 
-from visual_agent.application.replay.manifest import parse_recording, read_manifest
+from visual_agent.application.replay.manifest import Recording, parse_recording, read_manifest
 from visual_agent.application.replay.report import Hint, Report
 from visual_agent.application.replay.runner import replay_frames
 from visual_agent.capabilities.perception.frame import Frame
@@ -24,11 +24,7 @@ class TrackHint(Hint):
     fix: GlobalFix | None = None
 
 
-def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None,
-                    *, follower: RouteFollower | None = None, progress_path: Path | None = None,
-                    simulate: bool = False) -> dict:
-    if progress_path is not None and follower is None:
-        raise ValueError("--progress 需要同时指定 --route")
+def load_tracking_input(path: Path, scale: float | None) -> tuple[Recording, float]:
     data = read_manifest(path)
     config = data.pop("minimap", {})
     if not isinstance(config, dict):
@@ -52,7 +48,16 @@ def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: fl
     region = recording.region
     if region is None or region.width != region.height:
         raise ValueError("需要正方形小地图 region")
-    index = GlobalIndex(root, regions, region.width, scale, calibration_id=recording.grid.calibration_id)
+    return recording, scale
+
+
+def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None,
+                    *, follower: RouteFollower | None = None, progress_path: Path | None = None,
+                    simulate: bool = False) -> dict:
+    if progress_path is not None and follower is None:
+        raise ValueError("--progress 需要同时指定 --route")
+    recording, scale = load_tracking_input(path, scale)
+    index = GlobalIndex(root, regions, recording.region.width, scale, calibration_id=recording.grid.calibration_id)
     progress_rows = []
 
     def record(update: NavigationUpdate) -> TrackHint:

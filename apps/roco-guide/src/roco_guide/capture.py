@@ -1,6 +1,6 @@
 """小地图输入流。屏幕采集需显式开启，模拟输入只读取本地图片。"""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -36,13 +36,14 @@ class Capture:
         return session.update(self.view)
 
 
-def _wait(deadline: float) -> None:
+def _wait(deadline: float) -> float:
     remaining = deadline - monotonic()
     if remaining > 0:
         sleep(remaining)
+    return 0.0
 
 
-def simulated_frames(recording: Recording) -> Iterator[Capture]:
+def simulated_frames(recording: Recording, *, wait_until: Callable[[float], float] = _wait) -> Iterator[Capture]:
     """按采集间隔调度，读图和处理延迟计入帧龄，落后时不重置时钟。"""
     region = recording.region
     if region is None or region.width != region.height:
@@ -67,7 +68,10 @@ def simulated_frames(recording: Recording) -> Iterator[Capture]:
             started = monotonic()
         offset = sample.captured_at - origin
         deadline = started + offset.total_seconds()
-        _wait(deadline)
+        # 交互式暂停时整体平移时间线。普通处理耗时仍计入延迟。
+        paused = wait_until(deadline)
+        started += paused
+        deadline += paused
         # 单调时钟与系统时钟可能漂移。按本次实际落后量回推时间，避免产生未来帧。
         delay = timedelta(seconds=max(0, monotonic() - deadline))
         captured = datetime.now(UTC) - delay

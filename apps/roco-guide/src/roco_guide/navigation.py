@@ -13,11 +13,7 @@ from .render import stitch
 from .tiles import TileRegion
 
 
-def _area(root: Path, region: TileRegion, follower: RouteFollower) -> dict:
-    image = stitch(root, region)
-    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
-    if not ok:
-        raise ValueError("无法编码导航底图")
+def visible_nodes(region: TileRegion, follower: RouteFollower) -> list:
     nodes = []
     for order, point in follower.points.items():
         if point.layer != region.layer:
@@ -25,13 +21,21 @@ def _area(root: Path, region: TileRegion, follower: RouteFollower) -> dict:
         pixel = region.to_pixel(point.x, point.y)
         if region.contains(*pixel):
             nodes.append([order, *pixel])
+    return nodes
+
+
+def _area(root: Path, region: TileRegion, follower: RouteFollower) -> dict:
+    image = stitch(root, region)
+    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise ValueError("无法编码导航底图")
     return {
         "layer": region.layer,
         "origin": region.to_pixel(0, 0),
         "size": [image.shape[1], image.shape[0]],
         "label": f"{region.layer} · ({region.left}, {region.top})",
         "image": b64encode(encoded).decode("ascii"),
-        "nodes": nodes,
+        "nodes": visible_nodes(region, follower),
     }
 
 

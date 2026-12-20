@@ -93,7 +93,11 @@ with NavigationSession(index, follower=follower, progress_path=path) as session:
 
 `recording` 为解析后的 `Recording`，`index` 是 `GlobalIndex`，`follower` 是 `RouteFollower`，`path` 为可选 SQLite 路径。匹配前后均检查帧龄，会话默认上限 200 毫秒。
 
-Windows 屏幕采集仅通过 Python 显式开启。使用 [screen_frames](../apps/roco-guide/src/roco_guide/capture.py) 的 `with screen_frames(region, source_size, calibration_id, fps=10) as frames:`，将上述循环的输入换成 `frames`。标定使用默认屏幕像素尺寸和正方形 `BoundingBox`。仅请求该矩形，无新画面时暂停，退出上下文释放设备。
+### 实时导航窗口
+
+使用下方 `live` 命令打开独立窗口（需要 Python 的 Tcl/Tk 组件）。`--manifest` 按原节奏模拟输入，全程不读取屏幕。点击“开始导航”后可暂停、继续、停止或置顶。暂停冻结模拟时间，继续时重新定位。目标在另一已加载样区时可点击“查看目标”，再点“返回跟随”。连线只表示访问顺序。
+
+Windows 实机使用时将 `--manifest 文件` 换成 `--screen --source-size 宽 高 --region 左 上 边长 边长 --calibration-id 标定名 --scale 比例`。按默认屏幕实际像素标定，窗口避开采集区域。点击开始后才请求该矩形，停止或关闭窗口释放设备。可选 `--progress 文件.sqlite3` 续用已确认进度，模拟与实机请使用不同文件。不传时每次启动从头开始。
 
 持续测试使用下方 `switching.py` 生成的 1.0 倍样本。跨区模式按实际节奏运行，每轮重开进度库核验完成状态。单会话模式加速重复静止画面，每模拟分钟插入一次丢帧，检查恢复和重复计点。CSV 中 `seconds` 为实际耗时，`rss_mib` 和 Windows 的 `private_mib` 为每轮末的工作集和私有提交量。比较预热后的多轮趋势，不能据此估算瞬时峰值或真实驱动占用。
 
@@ -117,6 +121,7 @@ $d = 'data/roco/bwiki-s3-26a5d14'
 & $guide locate-global --image data/roco/global-run/west.png --region 744 24 192 192 --zoom 8 --tile-root $d --area G -2 0 2 2 --area B1 0 0 2 2
 # 复用上一步缓存，生成切换回放及逐帧报告。下面的命令仅检索回放途经的五个已收录区域。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/switching.py --tile-root $d --output data/roco/switch-run
+& $guide live --manifest data/roco/switch-run/1.0/minimap.json --route data/roco/switch-run/1.0/route.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
 .\.venv\Scripts\python apps/roco-guide/benchmarks/soak.py --tile-root $d --sample data/roco/switch-run/1.0 --cycles 70 --output data/roco/soak.csv
 .\.venv\Scripts\python apps/roco-guide/benchmarks/soak.py --tile-root $d --sample data/roco/switch-run/1.0 --steady-minutes 60 --output data/roco/steady.csv
 & $guide track-global --manifest data/roco/switch-run/1.0/minimap.json --route data/roco/switch-run/1.0/route.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
