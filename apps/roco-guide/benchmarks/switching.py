@@ -49,6 +49,7 @@ def run(root: Path, output: Path, scale: float) -> None:
     report = track_recording(manifest, root, indexed, None)
     (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     scores = Counter()
+    located = set()
     with (output / "results.csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["index", "area", "event", "mode", "reason", "verdict", "error_px"])
@@ -64,10 +65,18 @@ def run(root: Path, output: Path, scale: float) -> None:
                 error = dist(point, area.to_pixel(*fix["world"]))
                 verdict = "correct" if area.layer == fix["region"]["layer"] and error <= 5 else "wrong"
             scores[verdict] += 1
+            if verdict == "correct":
+                located.add(name)
             writer.writerow([row["index"], name, event, row["mode"], row["reason"], verdict, error])
     print(scale, report["summary"]["modes"], dict(scores))
     if scores["wrong"] or scores["false_positive"]:
         raise SystemExit("检测到错误输出，请检查逐帧报告")
+    # 基线中 0.75 倍的 lower 暂时无法锁定，其余测试路段必须能恢复。
+    required = {name for name, _, _ in labels if name not in OUTSIDE}
+    if scale == 0.75:
+        required.discard("lower")
+    if required - located or not report["summary"]["modes"].get("local"):
+        raise SystemExit(f"未完成局部追踪或缺少有效定位的样区 {sorted(required - located)}")
 
 
 if __name__ == "__main__":

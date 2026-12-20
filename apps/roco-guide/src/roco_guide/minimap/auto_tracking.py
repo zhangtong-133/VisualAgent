@@ -30,10 +30,14 @@ class TrackHint(Hint):
 class AutoTracker:
     def __init__(self, index: GlobalIndex):
         self.index = index
-        self.previous: datetime | None = None
         self.reset()
 
     def reset(self) -> None:
+        """新回放可以从更早的时间开始。单帧失效只清位置，保留时间水位。"""
+        self.previous: datetime | None = None
+        self._clear_position()
+
+    def _clear_position(self) -> None:
         self.anchor: GlobalFix | None = None
         self.pending: GlobalFix | None = None
         self.edge: EdgeMap | None = None
@@ -58,22 +62,23 @@ class AutoTracker:
         return fix if self._near(fix, anchor, elapsed) else None
 
     def locate(self, view: Frame) -> TrackHint:
+        # 尺寸和标定异常的输入可能来自另一时钟，不能推进当前序列时间。
+        if view.info.size != (self.index.side, self.index.side):
+            self._clear_position()
+            return TrackHint(reason="view_mismatch")
+        if view.info.calibration_id != self.index.calibration_id:
+            self._clear_position()
+            return TrackHint(reason="calibration_mismatch")
         now = view.info.captured_at
         elapsed = now - self.previous if self.previous is not None else timedelta(0)
         if self.previous is not None and elapsed <= timedelta(0):
-            self.reset()
+            self._clear_position()
             return TrackHint(reason="out_of_order")
         if elapsed > MAX_GAP:
-            self.reset()
+            self._clear_position()
         self.previous = now
-        if view.info.size != (self.index.side, self.index.side):
-            self.reset()
-            return TrackHint(reason="view_mismatch")
-        if view.info.calibration_id != self.index.calibration_id:
-            self.reset()
-            return TrackHint(reason="calibration_mismatch")
         if reason := marker_error(view):
-            self.reset()
+            self._clear_position()
             return TrackHint(reason=reason)
 
         # 局部证据足够时避免遍历全部区域，但周期性复核以限制误锁持续时间。
@@ -85,13 +90,13 @@ class AutoTracker:
 
         fix = self.index.search_validated(view)
         if fix.world is None:
-            self.reset()
+            self._clear_position()
             return TrackHint(mode="global", reason=fix.reason)
 
         # 首次定位、失而复得或跨层跳变必须由连续两次全局搜索确认。
         previous = self.anchor or self.pending
         if previous is None or not self._near(fix, previous, elapsed):
-            self.reset()
+            self._clear_position()
             self.pending = fix
             return TrackHint(mode="global", reason="confirming")
 

@@ -104,6 +104,16 @@ class GlobalSearchTests(unittest.TestCase):
         self.assertIsNone(tracker.locate(self.sample(self.b, 1000)).fix)
         self.assertIsNone(tracker.locate(self.sample(self.b, 1700)).fix)
 
+    def test_invalid_clock_cannot_block_valid_frames_or_restart(self):
+        tracker = AutoTracker(GlobalIndex(self.root, [self.ground], SIDE, 1))
+        tracker.locate(self.sample(self.a, 0))
+        future = Frame.from_image(self.scene(self.a), captured_at=datetime(2026, 1, 2, tzinfo=UTC))
+        self.assertEqual(tracker.locate(future).reason, "view_mismatch")
+        self.assertEqual(tracker.locate(self.sample(self.a, 100)).reason, "confirming")
+        self.assertIsNotNone(tracker.locate(self.sample(self.a, 200)).fix)
+        tracker.reset()
+        self.assertEqual(tracker.locate(self.sample(self.a, 0)).reason, "confirming")
+
     def test_periodic_global_check_rejects_conflict(self):
         tracker = AutoTracker(GlobalIndex(self.root, [self.ground], SIDE, 1))
         for ms in (0, 100, 600):
