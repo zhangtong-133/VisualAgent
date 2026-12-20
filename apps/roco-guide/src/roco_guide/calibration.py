@@ -21,10 +21,11 @@ def save_config(path: Path, data: dict) -> None:
         return
     if read_manifest(path).get("format") != data["format"]:
         raise ValueError("已有文件不是同类配置，请另选文件名")
-    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(stream.name)
     try:
-        temp.write_bytes(payload)
+        with stream:
+            stream.write(payload)
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)

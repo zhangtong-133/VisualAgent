@@ -25,6 +25,8 @@ from .output import write_new
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="roco-guide", description="洛克王国世界 · 离线地图定位与路线提示")
     commands = parser.add_subparsers(dest="command", required=True)
+    studio = commands.add_parser("studio", allow_abbrev=False, help="选择路线、标定小地图并管理导航配置")
+    studio.add_argument("--profile", type=Path, help="打开已保存的导航配置")
     calibrate = commands.add_parser("calibrate", allow_abbrev=False, help="在截图上框选并保存小地图标定")
     calibrate.add_argument("--image", type=Path, help="原始分辨率的完整截图")
     search = commands.add_parser("locate-global", allow_abbrev=False, help="在多个本地样区搜索小地图位置")
@@ -183,10 +185,17 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
-    if args.command == "calibrate":
-        from .calibration_window import run_calibration
+    if args.command in ("studio", "calibrate"):
+        try:
+            if args.command == "studio":
+                from .studio import run_studio
 
-        return run_calibration(args.image)
+                return run_studio(args.profile)
+            from .calibration_window import run_calibration
+
+            return run_calibration(args.image)
+        except ImportError as exc:
+            raise RuntimeError("配置和标定窗口需要 Python 的 Tcl/Tk 组件") from exc
     if args.command in ("locate-global", "track-global", "live"):
         from .minimap.global_search import GlobalIndex
         from .tiles import TileRegion

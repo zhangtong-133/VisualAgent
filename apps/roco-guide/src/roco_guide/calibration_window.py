@@ -79,6 +79,13 @@ class CalibrationWindow:
             var.set(value)
         self.draw()
 
+    def apply(self, calibration: Calibration):
+        if self.image is None or calibration.size != self.image.shape[1::-1]:
+            raise ValueError("已选标定与截图尺寸不同，请重新框选")
+        box = calibration.region
+        for field, value in zip(self.fields, (box.x, box.y, box.width, calibration.scale)):
+            field.set(str(value))
+
     def draw(self, event=None):
         self.canvas.delete("all")
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
