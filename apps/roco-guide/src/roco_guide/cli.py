@@ -64,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--zoom", required=command is render, type=int, help="瓦片缩放级别")
         command.add_argument("--tiles", required=command is render, type=int, nargs=4,
                              metavar=("X", "Y", "COLS", "ROWS"), help="左上瓦片索引、列数和行数")
-    render.add_argument("--tile-root", required=True, type=Path, help="本地瓦片根目录，按 图层/缩放/X/Y.png 排列")
+    render.add_argument("--tile-root", required=True, type=Path, help="本地瓦片根目录，支持 BWIKI 和 图层/缩放/X/Y.png")
     render.add_argument("--output", required=True, type=Path, help="新 PNG 文件")
     route.add_argument("--output", type=Path, help="将完整结果写入新文件，终端只显示统计")
     return parser

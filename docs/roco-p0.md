@@ -43,7 +43,8 @@
 .\.venv\Scripts\python -m pip install ".[vision]" .\apps\roco-guide
 $guide = '.\.venv\Scripts\roco-guide.exe'
 & $guide import-route --points data/roco/points.json --route data/roco/route.json --layer G --zoom 10 --tiles 23 -11 4 4 --output data/roco/segments.json
-& $guide render-map --tile-root data/roco/tiles --layer G --zoom 10 --tiles 23 -11 4 4 --points data/roco/points.json --route data/roco/route.json --output data/roco/preview.png
+$d = 'data/roco/bwiki-s3-26a5d14'
+& $guide render-map --tile-root $d --layer G --zoom 8 --tiles 5 -5 2 3 --points "$d/points.json" --route "$d/route.json" --output "$d/preview.png"
 & $guide compare --demo --demo-seed 42 --demo-scale 1 --details
 & $guide extract --video route.mp4 --reference map.png --region 744 24 192 192 --output data/roco/run01
 & $guide compare --manifest data/roco/run01/minimap.json --details
@@ -51,7 +52,8 @@ $guide = '.\.venv\Scripts\roco-guide.exe'
 
 - 导入单条 where-to-go 路线时省略 `--points`。仅检查分段时可同时省略 `--layer --zoom --tiles`。示例拼图从瓦片 (23, -11) 开始，共 4 列 4 行，每块 256 像素，不能直接套用到任意截图。
 - `segments` 保留世界坐标，仅同层且在拼图内的节点有 `pixel`。`invalid_points` 和 `duplicate_ids` 记录坏点位和冲突，引用时产生断点。`breaks` 按目标序号记录断点，闭环跨层指向 0。仅 `can_close` 为真时连接首尾。
-- `render-map` 从 `图层/缩放/X/Y.png` 读取最多 256 块瓦片，示例首块为 `data/roco/tiles/G/10/23/-11.png`。缺图或尺寸错误会终止。省略路线与点位可导出供定位使用的干净底图。输出须为新文件。
+- `render-map` 支持 `图层/缩放/X/Y.png` 和 BWIKI 的 `tiles-图层/缩放/tile-X_Y.png`，同一区域仅保留一种布局。每次最多 256 块 8 位 PNG，缺图或尺寸错误会终止。省略路线与点位可导出干净底图。输出须为新文件。
+- 样区复测需自行准备本地资源。从 [S3 首块瓦片](https://wiki-dev-patch-oss.oss-cn-hangzhou.aliyuncs.com/res/lkwg/S3/tiles-G/8/tile-5_-5.png)开始，X 取 5、6，Y 取 -5 至 -3，保留目录和文件名。将同版[点位][points]和[全紫眠枭之星S3][routes]分别保存为 `points.json` 和 `route.json`。首段 0–5 共 6 点与 [BWIKI S3 点位](https://wiki.biligame.com/rocom/Data:MapS3/point.json)一致。
 - 预览按原始序号从 0 标注，绿色为段首、红色为段尾，黄线只连相邻可见节点。密集区域可放大缩放级别并调整瓦片范围。实测时用未标记底图核对地标。
 - `--region` 依次为录像中小地图外接正方形的左上角和宽高，示例值须按录像改。抽帧默认间隔 200 ms，框外填黑，参考底图原样保留。`--scale` 表示每个小地图像素对应的底图像素数，`--seed X Y` 是可选的底图起点。
 - 在[回放清单](modules/replay.md)的每帧添加 `"position": [x, y]` 标注底图像素，显式 `null` 表示应暂停，省略则不评分。导入的录像默认只评估定位。要评估路线，另提供覆盖底图的可通行栅格、`minimap.goal` 和逐帧 `expected`。

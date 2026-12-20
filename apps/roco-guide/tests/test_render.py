@@ -48,6 +48,29 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(image.shape, (512, 512, 3))
         self.assertEqual(image[255:257, 255:257, 0].tolist(), [[70, 90], [80, 100]])
 
+    def test_wiki_layout_alpha_and_ambiguous_sources(self):
+        folder = self.root / "tiles-G/7"
+        folder.mkdir(parents=True)
+        tile = np.full((256, 256, 4), 255, np.uint8)
+        tile[0, :3, 3] = [0, 128, 255]
+        (folder / "tile--1_-1.png").write_bytes(cv2.imencode(".png", tile)[1].tobytes())
+        region = TileRegion("G", 7, -1, -1, 1, 1)
+        with self.assertRaisesRegex(ValueError, "两种瓦片布局"):
+            stitch(self.root, region)
+        (self.root / "G").rename(self.root / "old")
+        image = stitch(self.root, region)
+        self.assertEqual(image[0, :3, 0].tolist(), [0, 128, 255])
+        with self.assertRaises(FileNotFoundError):
+            stitch(self.root, self.region)
+
+    def test_nearby_labels_avoid_markers(self):
+        route = self.route([(0, 0, "G"), (16, 0, "G")])
+        image = stitch(self.root, self.region)
+        draw_route(image, route)
+        self.assertTrue(np.all(image[256, 272] == (96, 94, 255)))
+        self.assertTrue(np.any(image[245:265, 225:244] > 150))
+        self.assertTrue(np.any(image[245:265, 285:305] > 150))
+
     def test_bad_tiles_no_partial_output(self):
         (self.root / "G/7/0/0.png").unlink()
         with self.assertRaises(FileNotFoundError):
