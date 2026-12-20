@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from roco_guide.profile import PATHS, Profile
+from roco_guide.route_library import Entry
 from roco_guide.tiles import TileRegion
 
 try:
@@ -34,6 +35,17 @@ class StudioTests(unittest.TestCase):
             setattr(ui, key, tk.StringVar(root))
         ui.notice, ui.listing, ui.title = Mock(), Mock(), Mock()
         ui.load(self.path)
+
+    def test_library_applies_route_and_points_together(self):
+        path = self.ui.input_path("route")
+        self.ui.paths["progress"].set("progress.db")
+        xy = Entry(path, None, "演示", "where-to-go", 1, 1, 1, "G")
+        self.ui.use_route(xy)
+        self.assertEqual(self.ui.paths["progress"].get(), "progress.db")
+        self.ui.use_route(Entry(path, self.folder / "points.json", "演示", "LKMapTools", 1, 1, 1, "G"))
+        self.assertEqual(self.ui.paths["progress"].get(), "")
+        self.ui.use_route(xy)
+        self.assertIsNone(self.ui.input_path("points"))
 
     def test_unapplied_area_blocks_save_and_launch(self):
         self.ui.values[1].set("5")

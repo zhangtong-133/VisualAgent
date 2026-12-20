@@ -1,5 +1,6 @@
 """路线和输入源配置窗口。导航窗口关闭后回到当前方案。"""
 
+import sqlite3
 import sys
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,8 @@ from .preview_window import PreviewWindow
 from .profile import PATHS, Profile
 from .resources import MAX_TILES
 from .resource_window import ResourceWindow
+from .route_library import RouteLibrary
+from .route_window import RouteWindow
 from .routes import load_route
 from .tiles import TileRegion
 from .widgets import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label
@@ -71,7 +74,10 @@ class Studio:
         right = tk.Frame(body, bg=PANEL, padx=18, pady=14)
         right.pack(side="right", fill="y")
         left.pack(side="left", fill="both", expand=True, padx=(0, 12))
-        label(left, "路线与地图", 17, WHITE, True).pack(fill="x")
+        route_bar = tk.Frame(left, bg=PANEL)
+        route_bar.pack(fill="x")
+        label(route_bar, "路线与地图", 17, WHITE, True).pack(side="left")
+        small_button(route_bar, "路线库", self.manage_routes).pack(side="right")
         for key in ("route", "points", "tiles"):
             self.path_row(left, key)
         label(left, "点位库仅供 LKMapTools 路线使用。", 13, MUTED).pack(fill="x", pady=6)
@@ -135,11 +141,34 @@ class Studio:
         else:
             path = filedialog.askopenfilename(parent=self.root, filetypes=[("JSON", "*.json")])
         if path:
-            if key == "route" and path != self.paths[key].get():
+            if key in ("route", "points") and path != self.paths[key].get():
                 self.paths["progress"].set("")
+                if key == "route":
+                    self.paths["points"].set("")
             self.paths[key].set(path)
             if key in ("route", "points"):
                 self.describe()
+
+    def manage_routes(self):
+        if self.busy:
+            return
+        try:
+            dialog = RouteWindow(self.root, self.pool, RouteLibrary())
+        except (OSError, sqlite3.Error) as exc:
+            messagebox.showerror("无法打开路线库", str(exc), parent=self.root)
+            return
+        self.root.wait_window(dialog)
+        if dialog.result:
+            self.use_route(dialog.result)
+
+    def use_route(self, item):
+        # 路线和点位库共同决定节点位置，任一变化都不能沿用旧进度。
+        if (self.input_path("route"), self.input_path("points")) != (item.path, item.points):
+            self.paths["progress"].set("")
+        self.paths["route"].set(str(item.path))
+        self.paths["points"].set(str(item.points or ""))
+        self.notice.configure(text=f"{item.name}   ·   已解析 {item.resolved} / {item.nodes} 个节点"
+                                   f"   ·   {item.segments} 段", fg=MINT if item.resolved == item.nodes else GOLD)
 
     def describe(self):
         try:
