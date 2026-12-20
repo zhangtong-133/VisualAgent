@@ -330,7 +330,9 @@ class Studio:
             directory = self.tile_directory()
             if not directory:
                 return
-            window = PreviewWindow(self.root, self.pool, directory, area)
+            route = self.input_path("route")
+            window = PreviewWindow(self.root, self.pool, directory, area, route,
+                                   self.input_path("points") if route else None, center_route=not areas)
             self.root.wait_window(window)
             region = window.result
             if not region:

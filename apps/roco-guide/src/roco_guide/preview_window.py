@@ -6,12 +6,14 @@ from threading import Event
 from tkinter import ttk
 
 from .map_preview import CELL, COLUMNS, ROWS, render, selection, viewport
+from .overlay_bar import OverlayBar
 from .resource_window import ResourceWindow
+from .routes import load_route
 from .widgets import GOLD, INK, LINE, MINT, MUTED, WHITE, button, label, photo
 
 
 class PreviewWindow(tk.Toplevel):
-    def __init__(self, parent, pool, directory, area):
+    def __init__(self, parent, pool, directory, area, route_path=None, points=None, *, center_route=False):
         super().__init__(parent, bg=INK, padx=16, pady=14)
         self.title("Roco Guide · 地图预览")
         self.transient(parent)
@@ -24,6 +26,10 @@ class PreviewWindow(tk.Toplevel):
         self.task = None
         self.cancel = Event()
         self.timer = None
+        self.overlay = None
+        self.center_route = center_route
+        self.header = tk.Frame(self, bg=INK)
+        self.header.pack(side="top", fill="x")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.canvas = tk.Canvas(self, width=COLUMNS * CELL, height=ROWS * CELL,
                                 bg=INK, highlightthickness=0, cursor="crosshair")
@@ -55,6 +61,34 @@ class PreviewWindow(tk.Toplevel):
         self.fetch = button(panel, "检查并下载选区", self.download, True)
         self.fetch.pack(side="bottom", fill="x")
         self.grab_set()
+        if route_path:
+            self.layers.configure(state="disabled")
+            self.info.configure(text="正在读取路线…")
+            self.task = self.pool.submit(load_route, route_path, points)
+            self.timer = self.after(40, self.route_ready)
+        else:
+            self.load()
+
+    def route_ready(self):
+        if not self.task.done():
+            self.timer = self.after(40, self.route_ready)
+            return
+        task, self.task = self.task, None
+        try:
+            route = task.result()
+        except Exception as exc:
+            warning = label(self.header, f"未叠加路线 · {exc}", 13, GOLD)
+            warning.configure(wraplength=805)
+            warning.pack(fill="x", pady=6)
+        else:
+            self.overlay = OverlayBar(self, route)
+            self.overlay.pack(fill="x", pady=(0, 6))
+            label(self.header, "绿点为分段起点，红点为分段终点。连线仅表示访问顺序。", 13, MUTED).pack(
+                fill="x", pady=(0, 8))
+            if self.center_route:
+                self.overlay.locate()
+                if self.task:
+                    return
         self.load()
 
     def close(self):
@@ -111,6 +145,11 @@ class PreviewWindow(tk.Toplevel):
                 self.canvas.create_text(x + CELL // 2, y + 42, text=state,
                                         fill=GOLD if state == "异常" else MUTED)
         self.info.configure(text=f"当前视野  ·  已缓存 {states.count('')} / {len(states)}", fg=WHITE)
+        if self.overlay:
+            try:
+                self.overlay.draw()
+            except ValueError as exc:
+                self.info.configure(text=str(exc), fg=GOLD)
         if self.restore:
             self.selected, self.restore = self.restore, None
             self.draw_selection(self.selected)
