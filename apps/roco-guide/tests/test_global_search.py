@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -15,6 +16,7 @@ from visual_agent.capabilities.perception.models import BoundingBox
 from roco_guide.cli import main
 from roco_guide.minimap.demo import REGION, SIDE, _atlas, _scene
 from roco_guide.minimap.global_search import GlobalIndex
+from roco_guide.minimap.matching import Match
 from roco_guide.tiles import TileRegion
 
 
@@ -54,6 +56,14 @@ class GlobalSearchTests(unittest.TestCase):
         self.assertEqual(index.locate(other).reason, "calibration_mismatch")
         with self.assertRaises(ValueError):
             index.locate(Frame.from_image(self.a))
+
+    def test_middle_candidate_cannot_merge_conflicting_extremes(self):
+        index = GlobalIndex(self.root, [self.ground] * 70, SIDE, 1)
+        self.assertEqual(len(index.maps), 1)
+        candidates = [(0, Match("orb", (x, 150), inliers=count))
+                      for x, count in [(210, 100), (205, 70), (215, 80)]]
+        with patch("roco_guide.minimap.global_search.orb_candidates", return_value=candidates):
+            self.assertEqual(index.locate(self.view(self.a)).reason, "ambiguous_regions")
 
     def test_identical_maps_on_different_layers_or_at_distance_are_rejected(self):
         for region in [TileRegion("B1", 8, -2, 1, 2, 2), TileRegion("G", 8, 2, 1, 2, 2)]:

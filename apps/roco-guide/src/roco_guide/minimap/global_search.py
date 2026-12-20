@@ -1,6 +1,8 @@
 """在已缓存的多个样区中搜索单帧位置。每次查询独立，不依赖上一帧或路线。"""
 
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import combinations
 from math import dist, isfinite
 from pathlib import Path
 
@@ -27,6 +29,7 @@ class GlobalFix:
 class GlobalIndex:
     def __init__(self, root: Path, regions: list[TileRegion], side: int, scale: float,
                  *, calibration_id: str | None = None):
+        regions = list(dict.fromkeys(regions))
         if not regions or len({r.zoom for r in regions}) != 1:
             raise ValueError("需要同一缩放级别的样区")
         if sum(r.columns * r.rows for r in regions) > MAX_TILES:
@@ -40,20 +43,28 @@ class GlobalIndex:
         for region in regions:
             if side * scale > min(region.columns, region.rows) * TILE_SIZE:
                 raise ValueError("样区短边小于小地图的底图范围")
-            if region not in self.maps:
-                atlas = Frame.from_image(stitch(root, region), calibration_id=calibration_id)
-                self.maps[region] = HybridOrbMap(atlas, side, scale)
+            atlas = Frame.from_image(stitch(root, region), calibration_id=calibration_id)
+            self.maps[region] = HybridOrbMap(atlas, side, scale)
         # 所有样区共用同一小地图标定与圆形掩码。
         self.template = self.maps[regions[0]]
 
-    def _search(self, view: Frame, enhanced: bool) -> GlobalFix:
+        self._normal = self._collect(False)
+
+    @cached_property
+    def _enhanced(self):
+        return self._collect(True)
+
+    def _collect(self, enhanced: bool):
         owners = []
         tiles = []
         for region, atlas in self.maps.items():
             index = atlas.enhanced_index() if enhanced else atlas
             tiles.extend(index.tiles)
             owners.extend([region] * len(index.tiles))
+        return tiles, owners
 
+    def _search(self, view: Frame, enhanced: bool) -> GlobalFix:
+        tiles, owners = self._enhanced if enhanced else self._normal
         candidates = []
         for i, match in orb_candidates(view, tiles, self.template.mask, self.scale):
             region = owners[i]
@@ -65,8 +76,9 @@ class GlobalIndex:
         best = max(candidates, key=lambda fix: fix.inliers)
         # 相邻样区可重叠，只有同层且世界坐标相近才视为同一地标。
         tolerance = 6 * self.scale / best.region.scale
-        for other in candidates:
-            if other.region.layer != best.region.layer or dist(other.world, best.world) > tolerance:
+        # 最高分候选位于中间时，两端也必须彼此一致，不能只与最高分比较。
+        for first, other in combinations(candidates, 2):
+            if other.region.layer != first.region.layer or dist(other.world, first.world) > tolerance:
                 return GlobalFix("ambiguous_regions")
         return best
 
