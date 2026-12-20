@@ -136,7 +136,7 @@ class RouteWindow(tk.Toplevel):
             if use and (not current or current.key != item.key):
                 self.notice.configure(text="选择已改变，请重新点击使用路线。", fg=GOLD)
                 return
-            self.library.save(item)
+            self.library.save(item, existing_only=use)
             self.items = self.library.entries()
         except Exception as exc:
             messagebox.showerror("路线读取失败", str(exc), parent=self)

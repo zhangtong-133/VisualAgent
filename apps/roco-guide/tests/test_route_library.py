@@ -29,6 +29,15 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(self.library.entries())
         self.assertEqual(Entry.inspect(self.xy), item)
 
+    def test_refresh_does_not_restore_concurrently_removed_entry(self):
+        item = Entry.inspect(self.xy)
+        self.library.save(item)
+        self.library.save(item, existing_only=True)
+        RouteLibrary(self.db).remove(item)
+        with self.assertRaises(ValueError):
+            self.library.save(item, existing_only=True)
+        self.assertEqual(self.library.entries(), [])
+
     def test_missing_file_remains_removable(self):
         item = Entry.inspect(self.xy)
         self.library.save(item)

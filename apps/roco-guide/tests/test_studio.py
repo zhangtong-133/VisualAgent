@@ -47,6 +47,13 @@ class StudioTests(unittest.TestCase):
         self.ui.use_route(xy)
         self.assertIsNone(self.ui.input_path("points"))
 
+    def test_manual_edit_clears_progress_but_sync_keeps_it(self):
+        self.ui.paths["progress"].set("saved.db")
+        self.assertTrue(self.ui.path_edit("forced"))
+        self.assertEqual(self.ui.paths["progress"].get(), "saved.db")
+        self.assertTrue(self.ui.path_edit("key"))
+        self.assertEqual(self.ui.paths["progress"].get(), "")
+
     def test_unapplied_area_blocks_save_and_launch(self):
         self.ui.values[1].set("5")
         self.assertNotEqual(self.ui.saved_fields, self.ui.fields())

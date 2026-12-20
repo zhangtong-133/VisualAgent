@@ -61,11 +61,20 @@ class RouteLibrary:
             return [Entry(Path(path), Path(points) if points else None, *values)
                     for path, points, *values in rows]
 
-    def save(self, entry: Entry):
+    def save(self, entry: Entry, *, existing_only=False):
+        values = (str(entry.path), str(entry.points or ""), entry.name, entry.source,
+                  entry.resolved, entry.nodes, entry.segments, entry.layers)
         with closing(self.connect()) as db, db:
-            db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (*entry.key, str(entry.path), str(entry.points or ""), entry.name, entry.source,
-                        entry.resolved, entry.nodes, entry.segments, entry.layers))
+            if existing_only:
+                # 校验期间另一个窗口可能已移出记录，选用不能隐式重新导入。
+                updated = db.execute("""UPDATE routes SET path=?, points=?, name=?, source=?,
+                                        resolved=?, nodes=?, segments=?, layers=?
+                                        WHERE route_key=? AND points_key=?""", (*values, *entry.key))
+                if not updated.rowcount:
+                    raise ValueError("该记录已移出路线库，请重新打开路线库或手动导入。")
+            else:
+                db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (*entry.key, *values))
 
     def remove(self, entry: Entry):
         with closing(self.connect()) as db, db:

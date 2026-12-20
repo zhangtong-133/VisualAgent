@@ -130,7 +130,16 @@ class Studio:
         row.pack(fill="x", pady=(10, 0))
         label(row, TITLES[key]).pack(side="left", padx=(0, 10))
         small_button(row, "选择", lambda: self.browse(key)).pack(side="right", padx=(8, 0))
-        entry(row, self.paths[key]).pack(fill="x", expand=True, ipady=4)
+        field = entry(row, self.paths[key])
+        field.pack(fill="x", expand=True, ipady=4)
+        if key in ("route", "points"):
+            # 仅处理用户键入、剪切和粘贴，加载配置时 StringVar 的同步不能清除进度。
+            field.configure(validate="key", validatecommand=(field.register(self.path_edit), "%V"))
+
+    def path_edit(self, reason):
+        if reason == "key":
+            self.paths["progress"].set("")
+        return True
 
     def browse(self, key):
         if key == "tiles":
@@ -163,7 +172,11 @@ class Studio:
 
     def use_route(self, item):
         # 路线和点位库共同决定节点位置，任一变化都不能沿用旧进度。
-        if (self.input_path("route"), self.input_path("points")) != (item.path, item.points):
+        try:
+            previous = self.input_path("route"), self.input_path("points")
+        except (ValueError, OSError, RuntimeError):
+            previous = None
+        if previous != (item.path, item.points):
             self.paths["progress"].set("")
         self.paths["route"].set(str(item.path))
         self.paths["points"].set(str(item.points or ""))
