@@ -53,6 +53,12 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
         self.assertEqual(path.read_bytes(), b"bad")
 
+    def test_directory_in_cache_reported_without_skipping_other_tiles(self):
+        (self.root / "tiles-G/8/tile-4_-5.png").mkdir(parents=True)
+        report = cache_tiles(self.root, self.region)
+        self.assertEqual(report["invalid"], ["tiles-G/8/tile-4_-5.png"])
+        self.assertEqual(report["missing"], ["tiles-G/8/tile-5_-5.png"])
+
     def test_marker_inside_amber_terrain(self):
         image = np.zeros((540, 960, 3), np.uint8)
         cv2.circle(image, (480, 270), 60, (26, 142, 231), -1)

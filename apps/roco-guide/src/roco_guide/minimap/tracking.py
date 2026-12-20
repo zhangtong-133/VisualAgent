@@ -25,7 +25,7 @@ class Tracker:
         self.scale = scale
         # 只有局部搜索使用人工起点，纯 ORB 每次都从全图定位。
         self.anchor = Match("seed", seed) if self.edge and seed is not None else None
-        self.confirmed_at: datetime | None = None
+        self.anchor_at: datetime | None = None
         self.pending: Match | None = None
         self.previous_at: datetime | None = None
         self.lost = False
@@ -33,7 +33,7 @@ class Tracker:
     def reset(self) -> None:
         """换图、失序或长时间中断后，不能再把上一次定位当作搜索中心。"""
         self.anchor = None
-        self.confirmed_at = None
+        self.anchor_at = None
         self.pending = None
         self.previous_at = None
         self.lost = True
@@ -64,9 +64,12 @@ class Tracker:
         now = view.info.captured_at
         if self.previous_at is not None and not timedelta(0) < now - self.previous_at <= MAX_GAP:
             self.reset()
-        if self.confirmed_at is not None and now - self.confirmed_at > MAX_GAP:
+        # 人工起点只在首帧附近有效。连续收到遮挡帧也不能无限续用起点。
+        if self.anchor is not None and self.anchor_at is None:
+            self.anchor_at = now
+        if self.anchor_at is not None and now - self.anchor_at > MAX_GAP:
             self.anchor = None
-            self.confirmed_at = None
+            self.anchor_at = None
 
         result = self._observe(view)
         previous_at, self.previous_at = self.previous_at, now
@@ -77,8 +80,8 @@ class Tracker:
 
         # 跳变和失而复得都要求下一张有效画面复核。待确认结果不参与提示和搜索中心更新。
         jumped = (
-            self.anchor is not None and self.confirmed_at is not None
-            and not self._near(result, self.anchor, now - self.confirmed_at)
+            self.anchor is not None and self.anchor.method != "seed" and self.anchor_at is not None
+            and not self._near(result, self.anchor, now - self.anchor_at)
         )
         if self.lost or jumped:
             if self.pending is None or not self._near(result, self.pending, now - previous_at):
@@ -87,7 +90,7 @@ class Tracker:
                 return replace(result, point=None, reason="confirming")
 
         self.anchor = result
-        self.confirmed_at = now
+        self.anchor_at = now
         self.pending = None
         self.lost = False
         return result

@@ -59,6 +59,13 @@ class MinimapTests(unittest.TestCase):
         self.assertEqual(result.reason, "ambiguous_edges")
         self.assertIsNone(result.point)
 
+    def test_seed_expires_while_initial_frames_are_covered(self):
+        tracker = Tracker("edge", self.reference, SIDE, 1, (210, 150))
+        for ms in range(0, 800, 100):
+            self.assertIsNone(tracker.locate(self.view(ms=ms, kind="covered")).point)
+        for ms in (800, 900):
+            self.assertEqual(tracker.locate(self.view(ms=ms)).reason, "needs_seed")
+
     def test_edge_search_never_invents_an_initial_position(self):
         tracker = Tracker("edge", self.reference, SIDE, 1, None)
         self.assertEqual(tracker.locate(self.view()).reason, "needs_seed")

@@ -81,6 +81,9 @@ def cache_tiles(root: Path, region: TileRegion, *, download: bool = False) -> di
     for path in paths:
         relative = path.relative_to(root).as_posix()
         if path.exists():
+            if not path.is_file():
+                invalid.append(relative)
+                continue
             try:
                 read_tile(path)
                 hits += 1
