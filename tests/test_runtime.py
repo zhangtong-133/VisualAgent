@@ -317,7 +317,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.get_task(task_id).status, TaskState.CANCELLED)
         finally:
             self.executor.release.set()
-            runtime.shutdown()
+            runtime.shutdown(wait_for_boundary=True)
 
     def test_control_timeout_must_be_finite_and_positive(self):
         for timeout in (0, -1, float("nan"), float("inf")):
@@ -369,9 +369,11 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.get_task(task_id).status, TaskState.RUNNING)
         finally:
             self.executor.release.set()
-            runtime.shutdown()
+            # 短超时只用于验证控制请求。放行后等最终事务提交、线程退出，再清理数据库。
+            runtime.shutdown(wait_for_boundary=True)
         self.assertEqual(runtime.get_task(task_id).status, TaskState.PAUSED)
         self.assertEqual(self.executor.calls, [(task_id, 1)])
+        other.start()
 
     def test_second_runtime_cannot_recover_or_cancel_an_active_session(self):
         active = self.submit_blocked()
