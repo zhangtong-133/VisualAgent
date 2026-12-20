@@ -35,6 +35,18 @@
 
 混合方案在水岸路段比 ORB 多定位 53 帧。跳变、遮挡或中断后要用新帧确认，等待也计为漏定位。恢复次数按各方法首次锁定后的丢失事件统计。三种方法均未在这批样本中误引导，实际游戏效果待验证。耗时取本机 9 组读图到决策的 P95 中位数，不含底图初始化和评分。
 
+## 真实底图模拟对照
+
+0.5.0 在 S3 地面层的原样区和向西扩展一列的样区上，分别按 0.75、1、1.25 生成模拟画面。两个区域重叠。每组 41 帧有效、6 帧应暂停，位置误差不超过 5 像素算正确。模拟箭头、已知缩放和同源裁剪不能代替实机录像。
+
+| 方法 | 已知起点正确帧 / 246 | 未知起点正确帧 / 246 |
+| --- | ---: | ---: |
+| ORB | 188 | 188 |
+| 边缘 | 144 | 需要起点 |
+| 混合 | 207 | 201 |
+
+各方法在 36 帧应暂停画面中均未误报。暖色地形包围箭头时，改用双层轮廓检索后，原样区混合定位由 31/123 提升到 104/123。已知起点的两组混合测试共漏定位 39 帧，其中 31 帧在等待确认，8 帧缺少地标。
+
 ## 复测
 
 在项目根目录使用 Python 3.12 和[视觉环境](../README.md#视觉感知)。[独立应用](../apps/roco-guide/src/roco_guide/minimap/)复用通用回放和路径规划，不采集桌面或操作游戏。
@@ -44,6 +56,9 @@
 $guide = '.\.venv\Scripts\roco-guide.exe'
 & $guide import-route --points data/roco/points.json --route data/roco/route.json --layer G --zoom 10 --tiles 23 -11 4 4 --output data/roco/segments.json
 $d = 'data/roco/bwiki-s3-26a5d14'
+& $guide cache-tiles --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --download
+& $guide render-map --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --output "$d/atlas.png"
+foreach ($s in 0.75, 1, 1.25) { & $guide compare --reference "$d/atlas.png" --demo-scale $s --details }
 & $guide render-map --tile-root $d --layer G --zoom 8 --tiles 5 -5 2 3 --points "$d/points.json" --route "$d/route.json" --output "$d/preview.png"
 & $guide compare --demo --demo-seed 42 --demo-scale 1 --details
 & $guide extract --video route.mp4 --reference map.png --region 744 24 192 192 --output data/roco/run01
@@ -53,7 +68,8 @@ $d = 'data/roco/bwiki-s3-26a5d14'
 - 导入单条 where-to-go 路线时省略 `--points`。仅检查分段时可同时省略 `--layer --zoom --tiles`。示例拼图从瓦片 (23, -11) 开始，共 4 列 4 行，每块 256 像素，不能直接套用到任意截图。
 - `segments` 保留世界坐标，仅同层且在拼图内的节点有 `pixel`。`invalid_points` 和 `duplicate_ids` 记录坏点位和冲突，引用时产生断点。`breaks` 按目标序号记录断点，闭环跨层指向 0。仅 `can_close` 为真时连接首尾。
 - `render-map` 支持 `图层/缩放/X/Y.png` 和 BWIKI 的 `tiles-图层/缩放/tile-X_Y.png`，同一区域仅保留一种布局。每次最多 256 块 8 位 PNG，缺图或尺寸错误会终止。省略路线与点位可导出干净底图。输出须为新文件。
-- 样区复测需自行准备本地资源。从 [S3 首块瓦片](https://wiki-dev-patch-oss.oss-cn-hangzhou.aliyuncs.com/res/lkwg/S3/tiles-G/8/tile-5_-5.png)开始，X 取 5、6，Y 取 -5 至 -3，保留目录和文件名。将同版[点位][points]和[全紫眠枭之星S3][routes]分别保存为 `points.json` 和 `route.json`。首段 0–5 共 6 点与 [BWIKI S3 点位](https://wiki.biligame.com/rocom/Data:MapS3/point.json)一致。
+- `cache-tiles` 默认离线检查 BWIKI S3 缓存，指定 `--download` 才补缺。中断后可重跑。检查 `ready`、`missing`、`invalid`，损坏文件须先移出缓存。原样区用 `--tiles 5 -5 2 3`。定位用纯净底图，短边至少 384 像素，`--export` 可保留模拟序列。
+- 叠加路线另需同版[点位][points]和[全紫眠枭之星S3][routes]，分别保存为 `points.json` 和 `route.json`。首段 0–5 共 6 点与 [BWIKI S3 点位](https://wiki.biligame.com/rocom/Data:MapS3/point.json)一致。
 - 预览按原始序号从 0 标注，绿色为段首、红色为段尾，黄线只连相邻可见节点。密集区域可放大缩放级别并调整瓦片范围。实测时用未标记底图核对地标。
 - `--region` 依次为录像中小地图外接正方形的左上角和宽高，示例值须按录像改。抽帧默认间隔 200 ms，框外填黑，参考底图原样保留。`--scale` 表示每个小地图像素对应的底图像素数，`--seed X Y` 是可选的底图起点。
 - 在[回放清单](modules/replay.md)的每帧添加 `"position": [x, y]` 标注底图像素，显式 `null` 表示应暂停，省略则不评分。导入的录像默认只评估定位。要评估路线，另提供覆盖底图的可通行栅格、`minimap.goal` 和逐帧 `expected`。

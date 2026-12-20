@@ -47,12 +47,15 @@ def player_candidates(view: Frame) -> list[Pixel]:
     """返回原图坐标。朝向变化时仍要求双色橙色填充、非凸轮廓和浅色描边。"""
     hsv = cv2.cvtColor(view.pixels, cv2.COLOR_BGR2HSV)
     orange = cv2.inRange(hsv, (11, 95, 155), (26, 255, 255))
-    contours, _ = cv2.findContours(orange, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # 暖色地形可能围住整枚箭头。保留嵌套的前景岛，跳过背景孔洞。
+    contours, hierarchy = cv2.findContours(orange, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     ratio = view.info.source_size[1] / 1080
     pad = max(1, round(3 * ratio))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1))
     candidates = []
-    for contour in contours:
+    for index, contour in enumerate(contours):
+        if hierarchy[0, index, 3] >= 0:
+            continue
         if not _arrow_shape(contour, ratio):
             continue
         x, y, width, height = cv2.boundingRect(contour)

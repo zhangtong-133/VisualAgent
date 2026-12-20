@@ -6,62 +6,23 @@ import cv2
 import numpy as np
 
 from .output import write_new
+from .resources import read_tile, tile_paths
 from .route_model import Route, RouteNode
 from .tiles import TILE_SIZE, TileRegion
 
-# 单张 BGR 底图最多 48 MiB，PNG 编码期间还要保留压缩缓冲区。
-MAX_TILES = 256
 INK = (52, 34, 19)
 ROUTE = (64, 202, 255)
 START = (152, 224, 38)
 END = (96, 94, 255)
 
 
-def _read_tile(path: Path) -> np.ndarray:
-    # 在解码前检查 PNG 头，避免错误的大图绕过拼图内存限制。
-    with path.open("rb") as stream:
-        header = stream.read(24)
-        if header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
-            raise ValueError(f"瓦片不是 PNG 文件 {path}")
-        if header[16:24] != TILE_SIZE.to_bytes(4, "big") * 2:
-            raise ValueError(f"瓦片尺寸应为 {TILE_SIZE}×{TILE_SIZE}，文件 {path}")
-        data = header + stream.read(1024 * 1024)
-        if stream.read(1):
-            raise ValueError(f"瓦片文件过大 {path}")
-    try:
-        tile = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
-    except cv2.error as error:
-        raise ValueError(f"无法解码瓦片 {path}") from error
-    if tile is None or tile.dtype != np.uint8 or tile.shape[:2] != (TILE_SIZE, TILE_SIZE):
-        raise ValueError(f"需要有效的 8 位 PNG 瓦片 {path}")
-    if tile.ndim == 2:
-        return cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR)
-    if tile.shape[2] == 4:
-        # 透明区的隐藏 RGB 不能作为底图特征，按黑底合成。
-        alpha = tile[:, :, 3:].astype(np.uint16)
-        return ((tile[:, :, :3] * alpha + 127) // 255).astype(np.uint8)
-    return tile
-
-
 def stitch(root: Path, region: TileRegion) -> np.ndarray:
-    if region.columns * region.rows > MAX_TILES:
-        raise ValueError(f"单次最多拼接 {MAX_TILES} 张瓦片，请缩小样区")
-    if not all(c.isalnum() or c in "-_" for c in region.layer):
-        raise ValueError("图层目录仅支持字母、数字、下划线和连字符")
-    folder = root / region.layer / str(region.zoom)
-    wiki = root / f"tiles-{region.layer}" / str(region.zoom)
-    # 在整张图的粒度选择布局，禁止按缺块回退到另一份地图。
-    use_wiki = wiki.is_dir()
-    if use_wiki and folder.is_dir():
-        raise ValueError("同一图层存在两种瓦片布局，请分开放置")
+    paths = tile_paths(root, region)
     image = np.empty((region.rows * TILE_SIZE, region.columns * TILE_SIZE, 3), np.uint8)
-    for row in range(region.rows):
-        for column in range(region.columns):
-            tx, ty = region.left + column, region.top + row
-            path = wiki / f"tile-{tx}_{ty}.png" if use_wiki else folder / str(tx) / f"{ty}.png"
-            tile = _read_tile(path)
-            x, y = column * TILE_SIZE, row * TILE_SIZE
-            image[y:y + TILE_SIZE, x:x + TILE_SIZE] = tile
+    for index, path in enumerate(paths):
+        row, column = divmod(index, region.columns)
+        x, y = column * TILE_SIZE, row * TILE_SIZE
+        image[y:y + TILE_SIZE, x:x + TILE_SIZE] = read_tile(path)
     return image
 
 

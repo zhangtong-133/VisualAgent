@@ -6,6 +6,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from visual_agent.capabilities.perception.sources import read_image
+
 from ..demo import draw_marker, terrain
 
 SIDE = 192
@@ -56,17 +58,32 @@ def _scene(atlas: np.ndarray, point: tuple[int, int], rotation: float, heading: 
     return image
 
 
-def write_demo(root: Path, seed: int = 42, scale: float = 1.0) -> Path:
+def write_demo(root: Path, seed: int = 42, scale: float = 1.0, *, reference: Path | None = None) -> Path:
     if not 0.75 <= scale <= 1.25:
         raise ValueError("合成路线支持的底图比例为 0.75 到 1.25")
-    atlas = _atlas(seed)
+    atlas = _atlas(seed) if reference is None else read_image(reference)
+    height, width = atlas.shape[:2]
+    if reference is not None and min(height, width) < 384:
+        raise ValueError("底图短边至少需要 384 像素，以容纳移动、旋转及缩放")
+
+    def project(point):
+        if reference is None:
+            return point
+        # 同一底图的各比例使用相同轨迹，预留最大缩放下圆形视野的边距。
+        x, y = point
+        return (128 + round((x - 150) * (width - 257) / 600),
+                128 + round((y - 150) * (height - 257) / 240))
+
     rng = np.random.default_rng(seed)
     (root / "reference.png").write_bytes(cv2.imencode(".png", atlas)[1].tobytes())
     rows = ["........#......."] * 5 + ["................"] * 4
+    if reference is not None:
+        rows = ["."]  # 回放协议要求栅格，真实底图未标注通行性，不评估路线提示。
     (root / "grid.txt").write_text("\n".join(rows), encoding="utf-8")
     frames = []
 
     def add(point, scene="move", *, angle=0, dt=100, valid=True):
+        point = project(point)
         i = len(frames)
         captured = frames[-1]["captured_ms"] + dt if frames else 0
         image = _scene(atlas, point, angle, i * 37 % 360, scene, rng, scale)
@@ -77,14 +94,15 @@ def write_demo(root: Path, seed: int = 42, scale: float = 1.0) -> Path:
         else:
             encoded = cv2.imencode(".png", image)[1]
         (root / name).write_bytes(encoded.tobytes())
-        cell = (point[0] // 60, point[1] // 60)
         frames.append({
             "image": name, "scene": scene, "captured_ms": captured,
             "evaluated_ms": captured + (300 if scene == "stale" else 25),
             "calibration_id": "other" if scene == "layer" else "field-a",
             "position": point if valid else None,
-            "expected": {"start": cell, "goal": GOAL} if valid else None,
         })
+        if reference is None:
+            cell = (point[0] // 60, point[1] // 60)
+            frames[-1]["expected"] = {"start": cell, "goal": GOAL} if valid else None
 
     add(START, "start")
     for _ in range(3):
@@ -103,12 +121,13 @@ def write_demo(root: Path, seed: int = 42, scale: float = 1.0) -> Path:
     add((330, 150))
     add((340, 150))
     for x in (350, 370, 380, 390, 400, 410, 430, 440, 450, 460, 470):
-        add((x, 150), "shore")
+        add((x, 150), "shore" if reference is None else "move")
     for x in (630, 640, 650):
         add((x, 390), "teleport")
     add((650, 390), "stale", valid=False)
     add((650, 390), "layer", valid=False)
-    add((150, 390), "duplicate", valid=False)
+    # 只有合成地形刻意植入重复地标，真实样区用遮挡代替。
+    add((150, 390), "duplicate" if reference is None else "covered", valid=False)
     for x in (670, 680, 690):
         add((x, 390), "return")
     add((710, 390), "gap", dt=1200)
@@ -116,11 +135,13 @@ def write_demo(root: Path, seed: int = 42, scale: float = 1.0) -> Path:
         add((x, 390), "finish")
 
     path = root / "minimap.json"
+    config = {"reference": "reference.png", "scale": scale, "seed": project(START), "tolerance_px": 5}
+    if reference is None:
+        config["goal"] = GOAL
     path.write_text(json.dumps({
         "map": "grid.txt", "source_size": [960, 540], "region": REGION,
         "calibration_id": "field-a", "max_frame_age_ms": 200,
-        "minimap": {"reference": "reference.png", "scale": scale, "seed": START,
-                    "goal": GOAL, "tolerance_px": 5},
+        "minimap": config,
         "frames": frames,
     }, indent=2), encoding="utf-8")
     return path

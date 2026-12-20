@@ -41,6 +41,7 @@ def _parser() -> argparse.ArgumentParser:
     compare = commands.add_parser("compare", allow_abbrev=False, help="对照小地图 ORB、边缘和混合定位")
     source = compare.add_mutually_exclusive_group(required=True)
     source.add_argument("--demo", action="store_true", help="使用合成小地图序列")
+    source.add_argument("--reference", type=Path, help="从未叠加路线的底图生成模拟小地图序列")
     source.add_argument("--manifest", type=Path, help="本地小地图清单 minimap.json")
     compare.add_argument("--export", type=Path, help="把合成对照样本导出到新目录")
     compare.add_argument("--demo-seed", type=int, help="合成地形随机种子，默认 42")
@@ -60,11 +61,15 @@ def _parser() -> argparse.ArgumentParser:
     for command in (route, render):
         command.add_argument("--route", required=command is route, type=Path, help="单条路线 JSON")
         command.add_argument("--points", type=Path, help="LKMapTools 同版 points.json，坐标路线省略")
-        command.add_argument("--layer", required=command is render, help="瓦片拼图所在图层")
-        command.add_argument("--zoom", required=command is render, type=int, help="瓦片缩放级别")
-        command.add_argument("--tiles", required=command is render, type=int, nargs=4,
+    cache = commands.add_parser("cache-tiles", allow_abbrev=False, help="检查 BWIKI S3 样区缓存")
+    cache.add_argument("--download", action="store_true", help="联网补齐缺失瓦片，已有文件不覆盖")
+    for command in (route, render, cache):
+        command.add_argument("--layer", required=command is not route, help="瓦片拼图所在图层")
+        command.add_argument("--zoom", required=command is not route, type=int, help="瓦片缩放级别")
+        command.add_argument("--tiles", required=command is not route, type=int, nargs=4,
                              metavar=("X", "Y", "COLS", "ROWS"), help="左上瓦片索引、列数和行数")
     render.add_argument("--tile-root", required=True, type=Path, help="本地瓦片根目录，支持 BWIKI 和 图层/缩放/X/Y.png")
+    cache.add_argument("--tile-root", required=True, type=Path, help="BWIKI S3 独立缓存目录")
     render.add_argument("--output", required=True, type=Path, help="新 PNG 文件")
     route.add_argument("--output", type=Path, help="将完整结果写入新文件，终端只显示统计")
     return parser
@@ -112,7 +117,11 @@ def _compare(args: argparse.Namespace) -> dict:
     if seed < 0:
         raise ValueError("合成地形种子必须非负")
     with _sample_directory(args.export) as directory:
-        return compare(write_demo(directory, seed, scale), details=args.details)
+        path = write_demo(directory, seed, scale, reference=args.reference)
+        result = compare(path, details=args.details)
+        if args.reference is not None:
+            result["simulation"] = {"reference": str(args.reference), "scale": scale, "seed": seed}
+        return result
 
 
 def _map_command(args: argparse.Namespace) -> dict:
@@ -124,6 +133,10 @@ def _map_command(args: argparse.Namespace) -> dict:
         if args.layer is None or args.zoom is None or args.tiles is None:
             raise ValueError("--layer、--zoom 和 --tiles 须一起提供")
         region = TileRegion(args.layer, args.zoom, *args.tiles)
+    if args.command == "cache-tiles":
+        from .resources import cache_tiles
+
+        return cache_tiles(args.tile_root, region, download=args.download)
     if args.points is not None and args.route is None:
         raise ValueError("--points 需要同时提供 --route")
     if args.command == "render-map":
@@ -140,7 +153,7 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
-    if args.command in ("import-route", "render-map"):
+    if args.command in ("import-route", "render-map", "cache-tiles"):
         return _map_command(args)
     if args.command == "compare":
         return _compare(args)
