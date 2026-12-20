@@ -3,12 +3,14 @@
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from time import perf_counter_ns
 
 from visual_agent.application.replay.manifest import parse_recording, read_manifest
-from visual_agent.application.replay.report import Hint
+from visual_agent.application.replay.report import Hint, Report
 from visual_agent.application.replay.runner import replay_frames
 from visual_agent.capabilities.perception.frame import Frame
 
+from ..capture import simulated_frames
 from ..follow import RouteFollower
 from ..session import NavigationSession, NavigationUpdate
 from ..tiles import TileRegion
@@ -23,7 +25,8 @@ class TrackHint(Hint):
 
 
 def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None,
-                    *, follower: RouteFollower | None = None, progress_path: Path | None = None) -> dict:
+                    *, follower: RouteFollower | None = None, progress_path: Path | None = None,
+                    simulate: bool = False) -> dict:
     if progress_path is not None and follower is None:
         raise ValueError("--progress 需要同时指定 --route")
     data = read_manifest(path)
@@ -52,9 +55,10 @@ def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: fl
     index = GlobalIndex(root, regions, region.width, scale, calibration_id=recording.grid.calibration_id)
     progress_rows = []
 
-    def record(update: NavigationUpdate) -> None:
+    def record(update: NavigationUpdate) -> TrackHint:
         if update.progress is not None:
             progress_rows.append(asdict(update.progress))
+        return TrackHint(mode=update.mode, fix=update.fix, reason=update.reason)
 
     def invalidate() -> None:
         # 通用回放器已记录具体拒绝原因，这里只补齐被拒帧的路线状态。
@@ -64,12 +68,26 @@ def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: fl
         # 回放器已用录制时的评估时刻检查帧龄，离线处理速度不影响路线结果。
         update = session.update(view, evaluated_at=view.info.captured_at)
         times["match"] = update.match_ns
-        record(update)
-        return TrackHint(mode=update.mode, fix=update.fix, reason=update.reason)
+        return record(update)
 
-    with NavigationSession(index, follower=follower, progress_path=progress_path) as session:
+    with NavigationSession(index, follower=follower, progress_path=progress_path,
+                           max_age=recording.max_age) as session:
         start_visited = follower.visited if follower else 0
-        report = replay_frames(recording, observe, on_invalid=invalidate)
+        if simulate:
+            output = Report()
+            for item in simulated_frames(recording):
+                # 模拟采集的等待不应计入导航处理耗时。
+                started = perf_counter_ns()
+                update = item.submit(session)
+                elapsed = perf_counter_ns() - started
+                times = {"total": elapsed}
+                if update.match_ns:
+                    times["match"] = update.match_ns
+                output.record(record(update), None, times)
+            report = output.result()
+            report["summary"]["input"] = "simulation"
+        else:
+            report = replay_frames(recording, observe, on_invalid=invalidate)
     for row in report["frames"]:
         row.setdefault("mode", "paused")
         row.setdefault("fix", None)

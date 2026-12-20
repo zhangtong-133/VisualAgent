@@ -142,6 +142,21 @@ class GlobalSearchTests(unittest.TestCase):
         self.assertEqual(rows[4]["reason"], "confirming")
         self.assertIsNone(rows[4]["fix"])
 
+    def test_simulated_cli_reports_missing_frames_without_using_desktop(self):
+        (self.root / "grid.txt").write_text(".")
+        manifest = self.root / "recording.json"
+        sample = dict(image="missing.png", calibration_id="a", captured_ms=0, evaluated_ms=1)
+        manifest.write_text(json.dumps(dict(map="grid.txt", source_size=[960, 540], region=REGION,
+                                            calibration_id="a", max_frame_age_ms=500, frames=[sample])))
+        with redirect_stdout(StringIO()) as stdout:
+            status = main(["track-global", "--simulate", "--manifest", str(manifest),
+                           "--tile-root", str(self.root), "--zoom", "8", "--area", "G", "-2", "1", "2", "2"])
+        self.assertEqual(status, 0)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["summary"]["input"], "simulation")
+        self.assertEqual(report["frames"][0]["reason"], "image_unavailable")
+        self.assertEqual(report["summary"]["located"], 0)
+
     def test_cli_follow_uses_confirmed_world_positions_only(self):
         (self.root / "frame.png").write_bytes(cv2.imencode(".png", self.scene(self.a))[1].tobytes())
         (self.root / "grid.txt").write_text(".")

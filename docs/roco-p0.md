@@ -77,18 +77,23 @@
 
 ### 实时导航会话
 
-应用侧用 [NavigationSession](../apps/roco-guide/src/roco_guide/session.py) 串行处理同一来源、裁剪区域和标定的小地图帧。索引只构建一次，每次运行独占一个跟随器。输入中断时调用 `session.pause()`，恢复后重新确认位置。切换采集区域或标定时新建会话。
+应用侧用 [NavigationSession](../apps/roco-guide/src/roco_guide/session.py) 串行处理同一来源、裁剪区域和标定的小地图帧。索引只构建一次，每次运行独占一个跟随器。切换采集区域或标定时新建会话。
+
+在下方 `track-global` 命令中加入 `--simulate`，即可按原采集间隔从图片模拟输入，无需屏幕权限。可同时指定 `--progress` 与 `--navigation`。超出清单 `max_frame_age_ms` 的积压帧会暂停定位。模拟报告的 `total` 统计提交到会话后的处理时间，不含调度等待和读图。省略该开关则按录制时间离线回放，适合稳定复测。
 
 ```python
+from roco_guide.capture import simulated_frames
 from roco_guide.session import NavigationSession
 
 with NavigationSession(index, follower=follower, progress_path=path) as session:
-    for view in minimap_frames:
-        update = session.pause() if view is None else session.update(view)
+    for item in simulated_frames(recording):
+        update = item.submit(session)
         print(update.mode, update.reason, update.fix, update.progress)
 ```
 
-`index` 是 `GlobalIndex`，`follower` 是 `RouteFollower`，`path` 为可选 SQLite 路径。调用方提供裁剪后的 `Frame`，保留真实采集时间。匹配前后检查帧龄，默认上限 200 毫秒。离线样本用 `track-global` 保留录制时间，快速读盘时重新打时间戳会缩短允许移动的距离。
+`recording` 为解析后的 `Recording`，`index` 是 `GlobalIndex`，`follower` 是 `RouteFollower`，`path` 为可选 SQLite 路径。匹配前后均检查帧龄，会话默认上限 200 毫秒。
+
+Windows 屏幕采集仅通过 Python 显式开启。使用 [screen_frames](../apps/roco-guide/src/roco_guide/capture.py) 的 `with screen_frames(region, source_size, calibration_id, fps=10) as frames:`，将上述循环的输入换成 `frames`。标定使用默认屏幕像素尺寸和正方形 `BoundingBox`。仅请求该矩形，无新画面时暂停，退出上下文释放设备。
 
 ### 导航回放
 

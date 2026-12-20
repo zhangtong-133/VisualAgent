@@ -30,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--region", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
     track = commands.add_parser("track-global", allow_abbrev=False, help="回放小地图并自动切换全局搜索与局部追踪")
     track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
+    track.add_argument("--simulate", action="store_true", help="按录制间隔模拟实时输入，不读取屏幕")
     track.add_argument("--route", type=Path, help="按顺序跟随原始路线 JSON")
     track.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
     track.add_argument("--navigation", type=Path, help="导出新的离线导航回放 HTML，需要 --route")
@@ -195,7 +196,7 @@ def _run(args: argparse.Namespace) -> dict:
             elif any(value is not None for value in (args.points, args.radius, args.corridor)):
                 raise ValueError("--points、--radius 和 --corridor 需要同时指定 --route")
             report = track_recording(args.manifest, args.tile_root, regions, args.scale,
-                                     follower=follower, progress_path=args.progress)
+                                     follower=follower, progress_path=args.progress, simulate=args.simulate)
             if args.navigation:
                 from .navigation import export_navigation
 
