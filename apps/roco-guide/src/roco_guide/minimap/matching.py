@@ -43,6 +43,12 @@ def _offsets(length: int, width: int) -> list[int]:
     return [round(i * end / steps) for i in range(steps + 1)]
 
 
+def _brighten(frame: Frame) -> Frame:
+    # 增强图有独立的局部坐标系。底图和视图必须使用相同增益，原帧仍供角色和边缘检测。
+    return Frame.from_image(cv2.convertScaleAbs(frame.pixels, alpha=4),
+                            captured_at=frame.info.captured_at, calibration_id=frame.info.calibration_id)
+
+
 class OrbMap:
     def __init__(self, atlas: Frame, side: int, scale: float):
         width, height = atlas.info.size
@@ -62,6 +68,12 @@ class OrbMap:
                     continue
         self.mask = terrain_mask(side)
 
+    def dark_view(self, view: Frame) -> bool:
+        gray = cv2.cvtColor(view.pixels, cv2.COLOR_BGR2GRAY)
+        # 亮色道路会拉高洞穴的平均亮度。按四倍增益后仍能保留灰度差异的面积判断。
+        dark = cv2.inRange(gray, 0, 63)
+        return cv2.countNonZero(cv2.bitwise_and(dark, self.mask)) >= cv2.countNonZero(self.mask) / 4
+
     def locate(self, view: Frame) -> Match:
         half = view.info.size[0] // 2
         center = view.info.to_source(half, half)
@@ -79,6 +91,23 @@ class OrbMap:
         if any(dist(best.point, other.point) > 6 * self.scale for other in candidates):
             return Match("orb", reason="ambiguous_landmarks")
         return best
+
+
+class HybridOrbMap(OrbMap):
+    """只有普通 ORB 无地标且视野偏暗时，才建立并复用增强索引。"""
+
+    def __init__(self, atlas: Frame, side: int, scale: float):
+        super().__init__(atlas, side, scale)
+        self.atlas = atlas
+        self.enhanced: OrbMap | None = None
+
+    def locate(self, view: Frame) -> Match:
+        result = super().locate(view)
+        if result.reason != "no_landmarks" or not self.dark_view(view):
+            return result
+        if self.enhanced is None:
+            self.enhanced = OrbMap(_brighten(self.atlas), self.mask.shape[0], self.scale)
+        return self.enhanced.locate(_brighten(view))
 
 
 def _edges(image: np.ndarray) -> np.ndarray:

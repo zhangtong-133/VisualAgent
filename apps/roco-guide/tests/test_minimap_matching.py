@@ -11,7 +11,7 @@ from visual_agent.capabilities.perception.frame import Frame
 from visual_agent.capabilities.perception.models import BoundingBox
 
 from roco_guide.minimap.demo import REGION, SIDE, _atlas, _scene
-from roco_guide.minimap.matching import EdgeMap, Match, OrbMap
+from roco_guide.minimap.matching import EdgeMap, HybridOrbMap, Match, OrbMap
 from roco_guide.minimap.tracking import Tracker
 
 
@@ -86,6 +86,56 @@ class MinimapTests(unittest.TestCase):
                 self.assertIsNone(held.point)
                 self.assertIs(tracker.anchor, first)
             self.assertEqual(tracker.locate(self.view(ms=300)).point, (640, 390))
+
+    def test_dark_fallback_reuses_index_and_rejects_repeated_terrain(self):
+        dark = self.atlas // 10
+        atlas = HybridOrbMap(Frame.from_image(dark), SIDE, 1)
+        view = self.view(image=dark)
+        self.assertIsNone(OrbMap(Frame.from_image(dark), SIDE, 1).locate(view).point)
+        np.testing.assert_allclose(atlas.locate(view).point, (210, 150), atol=2)
+        enhanced = atlas.enhanced
+        self.assertIsNotNone(enhanced)
+        duplicate = atlas.locate(self.view((150, 390), image=dark))
+        self.assertIsNone(duplicate.point)
+        self.assertIs(atlas.enhanced, enhanced)
+
+    def test_bright_road_does_not_hide_dark_terrain(self):
+        atlas = HybridOrbMap(self.reference, SIDE, 1)
+        pixels = np.full((SIDE, SIDE, 3), 185, np.uint8)
+        self.assertFalse(atlas.dark_view(Frame.from_image(pixels)))
+        pixels[:, :SIDE // 2] = 35
+        self.assertTrue(atlas.dark_view(Frame.from_image(pixels)))
+
+    def test_ambiguous_orb_cannot_be_overridden_by_enhancement(self):
+        atlas = HybridOrbMap(self.reference, SIDE, 1)
+        ambiguous = Match("orb", reason="ambiguous_landmarks")
+        with patch.object(OrbMap, "locate", return_value=ambiguous):
+            self.assertIs(atlas.locate(self.view(kind="covered")), ambiguous)
+        self.assertIsNone(atlas.enhanced)
+
+    def test_short_occlusion_needs_two_strong_consistent_observations(self):
+        for ms, inliers, edge_score, offset, accepted in [
+            (300, 40, 0.95, 1, True), (301, 40, 0.95, 1, False),
+            (200, 12, 0.95, 1, False), (200, 40, 0.65, 1, False),
+            (200, 40, 0.95, 5, False),
+        ]:
+            with self.subTest(ms=ms, inliers=inliers, score=edge_score, offset=offset):
+                tracker = Tracker("hybrid", self.reference, SIDE, 1, (210, 150))
+                anchor = tracker.locate(self.view())
+                tracker.locate(self.view(ms=100, kind="covered"))
+                orb = Match("orb", (215, 150), inliers=inliers)
+                edge = Match("edge", (215 + offset, 150), edge_score=edge_score)
+                with patch.object(tracker.orb, "locate", return_value=orb), patch.object(
+                    tracker.edge, "locate", return_value=edge
+                ) as local:
+                    result = tracker.locate(self.view(ms=ms))
+                if accepted:
+                    self.assertEqual(result.point, orb.point)
+                    local.assert_called_once()
+                    self.assertEqual(local.call_args.args[1], anchor.point)
+                else:
+                    self.assertEqual(result.reason, "confirming")
+                    self.assertIs(tracker.anchor, anchor)
 
     def test_gap_discards_a_pending_fix_and_needs_two_new_observations(self):
         tracker = Tracker("hybrid", self.reference, SIDE, 1, None)

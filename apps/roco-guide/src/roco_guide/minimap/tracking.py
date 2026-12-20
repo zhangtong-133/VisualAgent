@@ -8,19 +8,21 @@ from visual_agent.capabilities.localization.registration import Pixel
 from visual_agent.capabilities.perception.frame import Frame
 
 from ..marker import player_candidates
-from .matching import EdgeMap, Match, OrbMap
+from .matching import EdgeMap, HybridOrbMap, Match, OrbMap
 
 # 仅用于首轮对照。单位按小地图像素计，转换到参考图后再比较位移。
 MAX_GAP = timedelta(milliseconds=600)
 MAX_SPEED = 220.0
 JITTER = 5.0
+SHORT_LOSS = timedelta(milliseconds=300)
 
 
 class Tracker:
     def __init__(self, method: str, atlas: Frame, side: int, scale: float, seed: Pixel | None):
         if method not in ("orb", "edge", "hybrid"):
             raise ValueError("未知定位算法")
-        self.orb = OrbMap(atlas, side, scale) if method != "edge" else None
+        orb_type = HybridOrbMap if method == "hybrid" else OrbMap
+        self.orb = orb_type(atlas, side, scale) if method != "edge" else None
         self.edge = EdgeMap(atlas, side, scale) if method != "orb" else None
         self.scale = scale
         # 只有局部搜索使用人工起点，纯 ORB 每次都从全图定位。
@@ -29,6 +31,7 @@ class Tracker:
         self.pending: Match | None = None
         self.previous_at: datetime | None = None
         self.lost = False
+        self.short_occlusion = False
 
     def reset(self) -> None:
         """换图、失序或长时间中断后，不能再把上一次定位当作搜索中心。"""
@@ -37,6 +40,7 @@ class Tracker:
         self.pending = None
         self.previous_at = None
         self.lost = True
+        self.short_occlusion = False
 
     def _observe(self, view: Frame) -> Match:
         # 只有角色标记唯一且确实居中，才允许把圆心作为角色位置。
@@ -60,6 +64,17 @@ class Tracker:
         limit = (JITTER + MAX_SPEED * elapsed.total_seconds()) * self.scale
         return dist(current.point, previous.point) <= limit
 
+    def _corroborated(self, view: Frame, result: Match) -> bool:
+        # 只允许短暂遮挡后沿原位置恢复。局部搜索由旧锚点启动，不拿 ORB 答案当种子。
+        if (not self.short_occlusion or self.pending is not None or self.edge is None
+                or self.anchor is None or self.anchor.method == "seed" or self.anchor_at is None
+                or view.info.captured_at - self.anchor_at > SHORT_LOSS
+                or result.method != "orb" or (result.inliers or 0) < 30):
+            return False
+        local = self.edge.locate(view, self.anchor.point, self.anchor.rotation_deg)
+        return (local.point is not None and (local.edge_score or 0) >= 0.85
+                and dist(result.point, local.point) <= 2 * self.scale)
+
     def locate(self, view: Frame) -> Match:
         now = view.info.captured_at
         if self.previous_at is not None and not timedelta(0) < now - self.previous_at <= MAX_GAP:
@@ -74,16 +89,21 @@ class Tracker:
         result = self._observe(view)
         previous_at, self.previous_at = self.previous_at, now
         if result.point is None:
+            self.short_occlusion = (
+                (not self.lost and result.reason == "player_not_found")
+                or (self.short_occlusion and self.pending is None
+                    and result.reason in ("player_not_found", "no_landmarks"))
+            )
             self.pending = None
             self.lost = True
             return result
 
-        # 跳变和失而复得都要求下一张有效画面复核。待确认结果不参与提示和搜索中心更新。
+        # 跳变或缺乏独立证据时仍等待下一帧，待确认位置不能更新搜索中心。
         jumped = (
             self.anchor is not None and self.anchor.method != "seed" and self.anchor_at is not None
             and not self._near(result, self.anchor, now - self.anchor_at)
         )
-        if self.lost or jumped:
+        if jumped or (self.lost and not self._corroborated(view, result)):
             if self.pending is None or not self._near(result, self.pending, now - previous_at):
                 self.pending = result
                 self.lost = True
@@ -93,4 +113,5 @@ class Tracker:
         self.anchor_at = now
         self.pending = None
         self.lost = False
+        self.short_occlusion = False
         return result
