@@ -35,6 +35,11 @@ class RegionBaselineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check("correct")
 
+    def test_duplicate_trial_cannot_hide_failure(self):
+        trial = dict(start="known", method="orb", status="ok", frames=[])
+        with self.assertRaisesRegex(ValueError, "重复"):
+            REGIONS["regressions"]({"runs": [trial, trial]}, {"known/orb": ""})
+
     def test_input_change_invalidates_fingerprint(self):
         with TemporaryDirectory() as name:
             directory = Path(name)

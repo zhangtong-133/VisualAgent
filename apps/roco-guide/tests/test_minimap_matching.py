@@ -99,6 +99,15 @@ class MinimapTests(unittest.TestCase):
         self.assertIsNone(duplicate.point)
         self.assertIs(atlas.enhanced, enhanced)
 
+    def test_cropped_reference_uses_source_coordinates_for_both_detectors(self):
+        for image, detector in [(self.atlas, EdgeMap), (self.atlas // 10, HybridOrbMap)]:
+            padded = np.pad(image, ((43, 0), (80, 0), (0, 0)))
+            atlas = Frame.from_image(padded).crop(BoundingBox(80, 43, 960, 540))
+            matcher = detector(atlas, SIDE, 1)
+            view = self.view(image=image)
+            result = matcher.locate(view, (290, 193)) if detector is EdgeMap else matcher.locate(view)
+            np.testing.assert_allclose(result.point, (290, 193), atol=2)
+
     def test_bright_road_does_not_hide_dark_terrain(self):
         atlas = HybridOrbMap(self.reference, SIDE, 1)
         pixels = np.full((SIDE, SIDE, 3), 185, np.uint8)

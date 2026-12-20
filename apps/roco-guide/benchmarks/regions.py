@@ -38,7 +38,17 @@ def fingerprint(directory: Path) -> str:
 
 def regressions(report: dict, scores: dict[str, str]) -> list[str]:
     # + 正确定位，- 未输出，. 正确暂停。逐帧比较，不让新增成功掩盖旧成功丢失。
-    actual = {f"{r['start']}/{r['method']}": r["frames"] for r in report["runs"] if r["status"] == "ok"}
+    actual = {}
+    seen = set()
+    for trial in report["runs"]:
+        key = f"{trial['start']}/{trial['method']}"
+        if key in seen:
+            raise ValueError(f"重复的对照条件 {key}")
+        seen.add(key)
+        if trial["status"] == "ok":
+            actual[key] = trial["frames"]
+        elif (key, trial["status"]) != ("unknown/edge", "needs_seed"):
+            raise ValueError(f"异常的对照状态 {key}")
     if actual.keys() != scores.keys():
         raise ValueError("参与对照的算法或起点条件与基线不一致")
     allowed = {"+": {"correct"}, "-": {"correct", "missed"}, ".": {"withheld"}}

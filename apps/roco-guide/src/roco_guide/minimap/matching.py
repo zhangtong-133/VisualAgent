@@ -1,6 +1,6 @@
 """同一小地图视图的两种观测方式。匹配器本身不保存上一帧位置。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import ceil, dist
 
 import cv2
@@ -107,7 +107,11 @@ class HybridOrbMap(OrbMap):
             return result
         if self.enhanced is None:
             self.enhanced = OrbMap(_brighten(self.atlas), self.mask.shape[0], self.scale)
-        return self.enhanced.locate(_brighten(view))
+        enhanced = self.enhanced.locate(_brighten(view))
+        if enhanced.point is None:
+            return enhanced
+        # 增强图重建了局部原点，输出仍遵循原始底图坐标。
+        return replace(enhanced, point=self.atlas.info.to_source(*enhanced.point))
 
 
 def _edges(image: np.ndarray) -> np.ndarray:
@@ -120,6 +124,7 @@ def _edges(image: np.ndarray) -> np.ndarray:
 class EdgeMap:
     def __init__(self, atlas: Frame, side: int, scale: float):
         self.edges = _edges(atlas.pixels)
+        self.origin = atlas.info.to_source(0, 0)
         self.scale = scale
         self.size = round(side * scale)
         self.mask = terrain_mask(self.size)
@@ -136,7 +141,7 @@ class EdgeMap:
         if np.count_nonzero((template > 24) & (self.mask != 0)) < self.size ** 2 * 0.01:
             return Match("edge", reason="weak_edges")
 
-        x, y = map(round, seed)
+        x, y = (round(value - origin) for value, origin in zip(seed, self.origin))
         left = max(0, x - half - self.radius)
         top = max(0, y - half - self.radius)
         extent = self.size - half + self.radius
@@ -153,5 +158,5 @@ class EdgeMap:
         cv2.circle(scores, (u, v), max(4, round(5 * self.scale)), -1, -1)
         if peak - scores.max() < MIN_PEAK_GAP:
             return Match("edge", reason="ambiguous_edges", edge_score=peak)
-        point = (float(left + u + half), float(top + v + half))
+        point = (float(left + u + half + self.origin[0]), float(top + v + half + self.origin[1]))
         return Match("edge", point, rotation_deg=rotation_deg, edge_score=peak)
