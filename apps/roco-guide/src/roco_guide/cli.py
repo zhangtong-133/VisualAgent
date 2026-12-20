@@ -1,4 +1,4 @@
-"""本地图片与清单入口。仅输出 JSON，不连接游戏进程、输入设备或任务数据库。"""
+"""本地地图分析与瓦片缓存入口，不连接游戏进程、输入设备或任务数据库。"""
 
 import argparse
 import json
@@ -25,6 +25,14 @@ from .output import write_new
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="roco-guide", description="洛克王国世界 · 离线地图定位与路线提示")
     commands = parser.add_subparsers(dest="command", required=True)
+    search = commands.add_parser("locate-global", allow_abbrev=False, help="在多个本地样区搜索小地图位置")
+    search.add_argument("--image", required=True, type=Path, help="完整截图，保留原分辨率")
+    search.add_argument("--region", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
+    search.add_argument("--tile-root", type=Path, required=True)
+    search.add_argument("--zoom", type=int, required=True)
+    search.add_argument("--scale", type=float, default=1.0, help="每个小地图像素对应的底图像素数")
+    search.add_argument("--area", nargs=5, action="append", required=True,
+                        metavar=("LAYER", "X", "Y", "COLS", "ROWS"), help="可重复指定候选样区")
     single = commands.add_parser("locate", allow_abbrev=False, help="在参考图上定位一张大地图截图中的角色")
     single.add_argument("--image", type=Path, required=True, help="当前地图截图")
     replay = commands.add_parser("replay", allow_abbrev=False, help="按标定区域和人工栅格逐帧评估")
@@ -153,6 +161,16 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
+    if args.command == "locate-global":
+        from .minimap.global_search import GlobalIndex
+        from .tiles import TileRegion
+
+        regions = [TileRegion(layer, args.zoom, *map(int, values)) for layer, *values in args.area]
+        view = Frame.from_image(read_image(args.image)).crop(BoundingBox(*args.region))
+        if view.info.size[0] != view.info.size[1]:
+            raise ValueError("小地图裁剪区域必须为正方形")
+        index = GlobalIndex(args.tile_root, regions, view.info.size[0], args.scale)
+        return asdict(index.locate(view))
     if args.command in ("import-route", "render-map", "cache-tiles"):
         return _map_command(args)
     if args.command == "compare":

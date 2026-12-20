@@ -1,0 +1,82 @@
+"""多样区冷启动、跨层歧义和离线命令。"""
+
+import json
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+from visual_agent.capabilities.perception.frame import Frame
+from visual_agent.capabilities.perception.models import BoundingBox
+from roco_guide.cli import main
+from roco_guide.minimap.demo import REGION, SIDE, _atlas, _scene
+from roco_guide.minimap.global_search import GlobalIndex
+from roco_guide.tiles import TileRegion
+
+
+class GlobalSearchTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.ground = TileRegion("G", 8, -2, 1, 2, 2)
+        self.lower = TileRegion("B1", 8, 2, -1, 2, 2)
+        self.a = _atlas(22)[:512, :512]
+        self.b = _atlas(73)[:512, :512]
+        self.save(self.ground, self.a)
+        self.save(self.lower, self.b)
+
+    def save(self, region, image):
+        for x in range(region.columns):
+            folder = self.root / region.layer / str(region.zoom) / str(region.left + x)
+            folder.mkdir(parents=True, exist_ok=True)
+            for y in range(region.rows):
+                tile = image[y*256:y*256+256, x*256:x*256+256]
+                (folder / f"{region.top + y}.png").write_bytes(cv2.imencode(".png", tile)[1].tobytes())
+
+    def scene(self, image, point=(210, 150), kind="move"):
+        return _scene(image, point, 0, 45, kind, np.random.default_rng(7))
+
+    def view(self, *args, **kwargs):
+        return Frame.from_image(self.scene(*args, **kwargs)).crop(BoundingBox(*REGION))
+
+    def test_same_index_switches_layer_and_rejects_invalid_views(self):
+        index = GlobalIndex(self.root, [self.ground, self.lower], SIDE, 1)
+        for atlas, region in [(self.a, self.ground), (self.b, self.lower), (self.a, self.ground)]:
+            fix = index.locate(self.view(atlas))
+            self.assertEqual(fix.region, region)
+            np.testing.assert_allclose(fix.world, region.to_world(210, 150), atol=1)
+        for kind in ("covered", "two_players"):
+            self.assertIsNone(index.locate(self.view(self.a, kind=kind)).world)
+        other = Frame.from_image(self.scene(self.a), calibration_id="other").crop(BoundingBox(*REGION))
+        self.assertEqual(index.locate(other).reason, "calibration_mismatch")
+        with self.assertRaises(ValueError):
+            index.locate(Frame.from_image(self.a))
+
+    def test_identical_maps_on_different_layers_or_at_distance_are_rejected(self):
+        for region in [TileRegion("B1", 8, -2, 1, 2, 2), TileRegion("G", 8, 2, 1, 2, 2)]:
+            self.save(region, self.a)
+            index = GlobalIndex(self.root, [self.ground, region], SIDE, 1)
+            self.assertEqual(index.locate(self.view(self.a)).reason, "ambiguous_regions")
+
+    def test_overlapping_regions_merge_by_world_location(self):
+        image = _atlas(25)[:512, :768]
+        second = TileRegion("G", 8, -1, 1, 2, 2)
+        self.save(self.ground, image)
+        self.save(second, image[:, 256:])
+        fix = GlobalIndex(self.root, [self.ground, second], SIDE, 1).locate(self.view(image, (365, 320)))
+        np.testing.assert_allclose(fix.world, self.ground.to_world(365, 320), atol=1)
+
+    def test_cli_and_unknown_region(self):
+        image = self.root / "帧.png"
+        image.write_bytes(cv2.imencode(".png", self.scene(self.b))[1].tobytes())
+        args = ["locate-global", "--image", str(image), "--tile-root", str(self.root),
+                "--zoom", "8", "--region", *map(str, REGION), "--area", "G", "-2", "1", "2", "2"]
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(main(args), 0)
+        self.assertIsNone(json.loads(stdout.getvalue())["world"])
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(main(args + ["--area", "B1", "2", "-1", "2", "2"]), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["region"]["layer"], "B1")

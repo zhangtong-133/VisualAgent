@@ -43,10 +43,21 @@ def _offsets(length: int, width: int) -> list[int]:
     return [round(i * end / steps) for i in range(steps + 1)]
 
 
-def _brighten(frame: Frame) -> Frame:
+def brighten(frame: Frame) -> Frame:
     # 增强图有独立的局部坐标系。底图和视图必须使用相同增益，原帧仍供角色和边缘检测。
     return Frame.from_image(cv2.convertScaleAbs(frame.pixels, alpha=4),
                             captured_at=frame.info.captured_at, calibration_id=frame.info.calibration_id)
+
+
+def orb_candidates(view: Frame, tiles: list[MapReference], mask: np.ndarray, scale: float):
+    """一次提取小地图特征。保留参考块序号，便于跨样区查询时还原坐标。"""
+    half = view.info.size[0] // 2
+    center = view.info.to_source(half, half)
+    for index, alignment in enumerate(align_references(view, tiles, mask=mask)):
+        point = alignment.project(center)
+        if point is not None and 0.8 <= alignment.scale / scale <= 1.2:
+            yield index, Match("orb", point, rotation_deg=alignment.rotation_deg,
+                               inliers=alignment.inliers)
 
 
 class OrbMap:
@@ -75,15 +86,7 @@ class OrbMap:
         return cv2.countNonZero(cv2.bitwise_and(dark, self.mask)) >= cv2.countNonZero(self.mask) / 4
 
     def locate(self, view: Frame) -> Match:
-        half = view.info.size[0] // 2
-        center = view.info.to_source(half, half)
-        candidates = []
-        for alignment in align_references(view, self.tiles, mask=self.mask):
-            point = alignment.project(center)
-            if point is None or not 0.8 <= alignment.scale / self.scale <= 1.2:
-                continue
-            candidates.append(Match("orb", point, rotation_deg=alignment.rotation_deg,
-                                    inliers=alignment.inliers))
+        candidates = [match for _, match in orb_candidates(view, self.tiles, self.mask, self.scale)]
         if not candidates:
             return Match("orb", reason="no_landmarks")
         best = max(candidates, key=lambda match: match.inliers)
@@ -101,13 +104,16 @@ class HybridOrbMap(OrbMap):
         self.atlas = atlas
         self.enhanced: OrbMap | None = None
 
+    def enhanced_index(self) -> OrbMap:
+        if self.enhanced is None:
+            self.enhanced = OrbMap(brighten(self.atlas), self.mask.shape[0], self.scale)
+        return self.enhanced
+
     def locate(self, view: Frame) -> Match:
         result = super().locate(view)
         if result.reason != "no_landmarks" or not self.dark_view(view):
             return result
-        if self.enhanced is None:
-            self.enhanced = OrbMap(_brighten(self.atlas), self.mask.shape[0], self.scale)
-        enhanced = self.enhanced.locate(_brighten(view))
+        enhanced = self.enhanced_index().locate(brighten(view))
         if enhanced.point is None:
             return enhanced
         # 增强图重建了局部原点，输出仍遵循原始底图坐标。

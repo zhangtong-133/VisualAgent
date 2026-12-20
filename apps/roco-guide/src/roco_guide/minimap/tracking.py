@@ -17,6 +17,17 @@ JITTER = 5.0
 SHORT_LOSS = timedelta(milliseconds=300)
 
 
+def marker_error(view: Frame) -> str | None:
+    """标记唯一且居中时，才允许用小地图圆心定位。"""
+    players = player_candidates(view)
+    if len(players) != 1:
+        return "ambiguous_player" if players else "player_not_found"
+    side = view.info.size[0]
+    if dist(players[0], view.info.to_source(side // 2, side // 2)) > side * 0.035:
+        return "off_center"
+    return None
+
+
 class Tracker:
     def __init__(self, method: str, atlas: Frame, side: int, scale: float, seed: Pixel | None):
         if method not in ("orb", "edge", "hybrid"):
@@ -43,13 +54,9 @@ class Tracker:
         self.short_occlusion = False
 
     def _observe(self, view: Frame) -> Match:
-        # 只有角色标记唯一且确实居中，才允许把圆心作为角色位置。
-        players = player_candidates(view)
-        if len(players) != 1:
-            return Match("marker", reason="ambiguous_player" if players else "player_not_found")
-        side = view.info.size[0]
-        if dist(players[0], view.info.to_source(side // 2, side // 2)) > side * 0.035:
-            return Match("marker", reason="off_center")
+        reason = marker_error(view)
+        if reason:
+            return Match("marker", reason=reason)
 
         # 混合模式在丢失后改用全图搜索。纯边缘模式只能在短时间内沿用旧搜索中心。
         if self.edge and self.anchor and (not self.lost or not self.orb):
