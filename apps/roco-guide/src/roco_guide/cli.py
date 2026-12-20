@@ -25,6 +25,8 @@ from .output import write_new
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="roco-guide", description="洛克王国世界 · 离线地图定位与路线提示")
     commands = parser.add_subparsers(dest="command", required=True)
+    calibrate = commands.add_parser("calibrate", allow_abbrev=False, help="在截图上框选并保存小地图标定")
+    calibrate.add_argument("--image", type=Path, help="原始分辨率的完整截图")
     search = commands.add_parser("locate-global", allow_abbrev=False, help="在多个本地样区搜索小地图位置")
     search.add_argument("--image", required=True, type=Path, help="完整截图，保留原分辨率")
     search.add_argument("--region", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
@@ -39,6 +41,7 @@ def _parser() -> argparse.ArgumentParser:
     live.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
     live.add_argument("--source-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
     live.add_argument("--calibration-id", help="屏幕小地图标定版本")
+    live.add_argument("--calibration", type=Path, help="使用已保存的屏幕标定文件")
     for command in (track, live):
         command.add_argument("--route", type=Path, required=command is live, help="按顺序跟随原始路线 JSON")
         command.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
@@ -180,6 +183,10 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
+    if args.command == "calibrate":
+        from .calibration_window import run_calibration
+
+        return run_calibration(args.image)
     if args.command in ("locate-global", "track-global", "live"):
         from .minimap.global_search import GlobalIndex
         from .tiles import TileRegion

@@ -124,7 +124,15 @@ class LiveRun(Thread):
 
 
 def launch(args, regions: list[TileRegion], name: str, follower: RouteFollower) -> dict:
-    if args.screen:
+    if args.calibration:
+        from .calibration import Calibration
+
+        if not args.screen or any(v is not None for v in (args.region, args.source_size, args.calibration_id, args.scale)):
+            raise ValueError("--calibration 应与 --screen 配合使用，不能混用手动标定参数")
+        settings = Calibration.load(args.calibration)
+        calibration, scale = settings.identity, settings.scale
+        source = Screen(settings.region, settings.size, calibration)
+    elif args.screen:
         if not (args.region and args.source_size and (args.calibration_id or "").strip()):
             raise ValueError("--screen 需要 --region、--source-size 和 --calibration-id")
         region, size = BoundingBox(*args.region), tuple(args.source_size)
