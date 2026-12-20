@@ -32,6 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
     track.add_argument("--route", type=Path, help="按顺序跟随原始路线 JSON")
     track.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
+    track.add_argument("--navigation", type=Path, help="导出新的离线导航回放 HTML，需要 --route")
     track.add_argument("--points", type=Path, help="LKMapTools 同版点位库")
     track.add_argument("--radius", type=float, help="到达半径，默认 2 个世界单位")
     track.add_argument("--corridor", type=float, help="偏航距离，默认 12 个世界单位")
@@ -181,13 +182,26 @@ def _run(args: argparse.Namespace) -> dict:
             from .routes import load_route
 
             follower = None
+            if args.navigation:
+                if not args.route:
+                    raise ValueError("--navigation 需要同时指定 --route")
+                if args.navigation.exists() or not args.navigation.parent.is_dir():
+                    raise ValueError("导航输出目录必须存在，请指定新的文件名")
+                if args.progress and args.navigation.resolve() == args.progress.resolve():
+                    raise ValueError("导航文件和进度文件不能相同")
             if args.route:
                 options = {key: vars(args)[key] for key in ("radius", "corridor") if vars(args)[key] is not None}
                 follower = RouteFollower(load_route(args.route, args.points), **options)
             elif any(value is not None for value in (args.points, args.radius, args.corridor)):
                 raise ValueError("--points、--radius 和 --corridor 需要同时指定 --route")
-            return track_recording(args.manifest, args.tile_root, regions, args.scale,
-                                   follower=follower, progress_path=args.progress)
+            report = track_recording(args.manifest, args.tile_root, regions, args.scale,
+                                     follower=follower, progress_path=args.progress)
+            if args.navigation:
+                from .navigation import export_navigation
+
+                export_navigation(args.navigation, args.tile_root, regions, follower, report)
+                report["summary"]["navigation"] = str(args.navigation)
+            return report
         view = Frame.from_image(read_image(args.image)).crop(BoundingBox(*args.region))
         if view.info.size[0] != view.info.size[1]:
             raise ValueError("小地图裁剪区域必须为正方形")

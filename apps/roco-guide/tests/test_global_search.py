@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
@@ -163,6 +163,21 @@ class GlobalSearchTests(unittest.TestCase):
                          ["paused", "confirming", "complete"])
         self.assertEqual(report["summary"]["progress"]["visited"], 1)
         self.assertNotIn("start_visited", report["summary"])
+
+        output = self.root / "导航.html"
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(main([*args, "--navigation", str(output)]), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["summary"]["navigation"], str(output))
+        html = output.read_text(encoding="utf-8")
+        data = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
+        self.assertEqual(data["areas"][0]["nodes"], [[0, 210, 150]])
+        self.assertIsNone(data["frames"][0]["pixel"])
+        self.assertEqual(data["frames"][-1]["reached"], 0)
+        self.assertEqual(data["frames"][-1]["status"], "complete")
+        with redirect_stderr(StringIO()):
+            self.assertEqual(main([*args, "--navigation", str(output), "--progress", str(self.root / "x.db")]), 2)
+        self.assertFalse((self.root / "x.db").exists())
+        self.assertEqual(html, output.read_text(encoding="utf-8"))
 
         # 模拟整段回放尚未返回就退出，已到达的目标仍应写入，重启后不重复发事件。
         args.extend(["--progress", str(self.root / "run.db")])

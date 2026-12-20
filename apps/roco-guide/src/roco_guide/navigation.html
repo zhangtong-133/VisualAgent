@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路线回放 · Roco Guide</title>
+<style>
+*{box-sizing:border-box}
+body{background:#0b1520;color:#eef5fa;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+main{width:min(1040px,95%);margin:3vh auto}
+header,footer,.line,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:16px}
+h1{font-size:23px;margin:0}
+small,label,dt,.legend{color:#abc0d1;font-size:13px}
+b,dd,output{font-variant-numeric:tabular-nums}
+select,button{background:#203446;color:inherit;border:1px solid #365164;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#65e6d0}
+section,footer{background:#132332;border:1px solid #24394a;border-radius:16px;overflow:hidden}
+section{display:grid;grid-template-columns:minmax(0,1fr) 324px}
+figure{background:#08111a;margin:0;display:grid;place-items:center;position:relative;height:clamp(420px,65vh,660px)}
+canvas{display:block;max-width:100%;max-height:100%;position:absolute}
+aside{padding:24px}
+h2{font-size:28px;margin:0;color:#65e6d0}
+progress,input{width:100%;accent-color:#56dfca}
+progress{height:9px;margin:10px 0}
+dl{margin:12px 0}
+dt{margin-top:12px}
+dd{margin:0;font-size:17px;overflow-wrap:anywhere}
+.legend{flex-wrap:wrap;border-top:1px solid #304356;padding-top:15px;margin-top:20px}
+footer{margin-top:14px;padding:14px;flex-wrap:wrap}
+footer input{flex:1;min-width:120px;cursor:pointer}
+#play{background:#65e6d0;color:#072326;min-width:72px;font-weight:bold}
+#counter{min-width:86px;text-align:center}
+@media(max-width:760px){section{grid-template-columns:1fr}figure{height:85vw}aside{padding:15px}dl{display:grid;grid-template-columns:1fr 1fr;align-items:center}dt{margin:4px}footer input{order:5;flex-basis:100%}header{flex-wrap:wrap}}
+</style>
+<main>
+<header><h1>路线回放 <small>ROCO GUIDE</small></h1>
+<label>地图样区 <select id="area"><option value="-1">自动跟随</option></select></label></header>
+<section>
+<figure><canvas id="map" aria-label="路线节点与当前确认位置"></canvas></figure>
+<aside>
+<div class="line"><small id="region"></small><b id="mode"></b></div>
+<h2 id="status"></h2>
+<progress id="bar"></progress>
+<div class="line"><b id="visited"></b><small id="left"></small></div>
+<dl>
+<dt>当前位置 · 世界坐标</dt><dd id="position"></dd>
+<dt>下一目标 · 原始序号</dt><dd id="target"></dd>
+<dt>目标距离</dt><dd id="distance"></dd>
+<dt>偏离当前线段</dt><dd id="deviation"></dd>
+</dl>
+<div class="legend"><span style="color:#62cfff">● 当前位置</span><span style="color:#ffd052">◉ 目标</span><span style="color:#65e6b0">● 已访问</span><span>○ 待访问</span></div>
+<small>白绿线表示访问顺序，蓝线表示近期连续定位。距离使用世界单位。</small>
+</aside>
+</section>
+<footer>
+<button id="back" aria-label="上一帧">◀</button><button id="play">播放</button><button id="forward" aria-label="下一帧">▶</button>
+<input id="seek" aria-label="回放帧" type="range" min="0" value="0">
+<output id="counter"></output>
+<select id="events" aria-label="跳转至到达帧"><option value="">到达记录</option></select>
+<select id="speed" aria-label="每秒帧数"><option value="2">2 帧/秒</option><option value="5" selected>5 帧/秒</option><option value="10">10 帧/秒</option></select>
+</footer>
+</main>
+<script id="data" type="application/json">__NAV_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {areas,frames,total,count,targets} = JSON.parse($("data").textContent);
+const labels = {complete:"路线完成",blocked:"节点缺失",paused:"等待定位",waiting_layer:"等待切层",
+  waiting_departure:"等待离开",confirming:"到达确认中",reached:"已到达",off_route:"偏离路线",following:"跟随中"};
+const canvas = $("map"), ctx = canvas.getContext("2d");
+let index = 0, timer = null, loaded = -1;
+const image = new Image();
+areas.forEach((a,i) => $("area").add(new Option(a.label,i)));
+frames.forEach((f,i) => {
+  if(f.reached!==null) $("events").add(new Option("#"+f.reached+" · 第 "+(i+1)+" 帧",i));
+});
+$("events").disabled=$("events").length===1;
+$("seek").max = frames.length-1;
+$("bar").max = total;
+function marker(x,y,r,fill,stroke){
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fillStyle=fill;
+  ctx.fill();
+  ctx.lineWidth=2;
+  ctx.strokeStyle=stroke;
+  ctx.stroke();
+}
+function draw(area,f){
+  ctx.drawImage(image,0,0);
+  const nodes = new Map(areas[area].nodes.map(([i,x,y])=>[i,[x,y]]));
+  const unit = Math.max(1,canvas.width/canvas.clientWidth);
+  ctx.save();
+  ctx.scale(unit,unit);
+  // 按原始序号取相邻点。样区之外、断点或不同图层的节点不能被连线跨越。
+  for(const [i,[x,y]] of nodes){
+    const end = nodes.get((i+1)%count);
+    if(i+1>=total || !end) continue;
+    ctx.beginPath();
+    ctx.moveTo(x/unit,y/unit);
+    ctx.lineTo(end[0]/unit,end[1]/unit);
+    ctx.strokeStyle="#102033";
+    ctx.lineWidth=5;
+    ctx.stroke();
+    ctx.strokeStyle=i+1<f.visited?"#65e6b0":"#f1f6ff";
+    ctx.lineWidth=2;
+    ctx.stroke();
+  }
+  for(const [i,[x,y]] of nodes){
+    marker(x/unit,y/unit,5,i<f.visited?"#65e6b0":"#f1f6ff","#102033");
+  }
+  // 只回溯本次连续定位，不跨越失联或换图，避免将传送绘制成行走轨迹。
+  if(f.area===area && f.pixel){
+    ctx.beginPath();
+    ctx.moveTo(f.pixel[0]/unit,f.pixel[1]/unit);
+    for(let i=index-1;i>=Math.max(0,index-30);i--){
+      const prev=frames[i];
+      if(!prev.pixel || prev.area!==area) break;
+      ctx.lineTo(prev.pixel[0]/unit,prev.pixel[1]/unit);
+    }
+    ctx.strokeStyle="#62cfff";
+    ctx.lineWidth=3;
+    ctx.stroke();
+  }
+  if(nodes.has(f.next)){
+    const [x,y]=nodes.get(f.next);
+    marker(x/unit,y/unit,14,"#ffd05266","#ffd052");
+  }
+  if(f.area===area && f.pixel){
+    const [x,y]=f.pixel;
+    marker(x/unit,y/unit,10,"#0b3148","white");
+    marker(x/unit,y/unit,6,"#62cfff","#0b3148");
+  }
+  ctx.restore();
+}
+function show(n){
+  index = Math.max(0,Math.min(n,frames.length-1));
+  const f = frames[index], chosen = Number($("area").value);
+  const area = chosen<0?f.area:chosen;
+  const text = (id,value) => $(id).textContent=value;
+  const coords = ([layer,x,y]) => layer+" · "+x.toFixed(2)+", "+y.toFixed(2);
+  text("region",areas[area].label);
+  text("mode",f.world?(f.mode==="local"?"局部追踪":"全局定位"):"未定位");
+  text("status",labels[f.status]+(f.reached===null?"":" #"+f.reached));
+  $("status").style.color=["blocked","off_route"].includes(f.status)?"#ff997f":"#65e6d0";
+  $("bar").value=f.visited;
+  text("visited",f.visited+" / "+total);
+  text("left","剩余 "+(total-f.visited)+" 个目标");
+  text("position",f.world?coords([areas[f.area].layer,...f.world]):"—");
+  text("target",f.next===null?"—":"#"+f.next+"  "+(targets[f.next]?coords(targets[f.next]):"缺失"));
+  for(const field of ["distance","deviation"]) text(field,f[field]?.toFixed(2)??"—");
+  $("seek").value=index;
+  text("counter",(index+1)+" / "+frames.length);
+  $("back").disabled=index===0;
+  $("forward").disabled=index===frames.length-1;
+  if(index===frames.length-1) stopPlayback();
+  if(loaded!==area){
+    loaded=area;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    image.onload=()=>{
+      canvas.width=image.width;
+      canvas.height=image.height;
+      draw(area,frames[index]);
+    };
+    image.src="data:image/jpeg;base64,"+areas[area].image;
+  }else if(image.complete && image.naturalWidth) draw(area,f);
+}
+function stopPlayback(){
+  clearInterval(timer);
+  timer=null;
+  $("play").textContent="播放";
+}
+function play(){
+  if(index===frames.length-1) show(0);
+  timer=setInterval(()=>show(index+1),1000/Number($("speed").value));
+  $("play").textContent="暂停";
+}
+function step(n){stopPlayback();show(n)}
+$("play").onclick=()=>timer?stopPlayback():play();
+$("back").onclick=()=>step(index-1);
+$("forward").onclick=()=>step(index+1);
+$("seek").oninput=e=>step(Number(e.target.value));
+$("events").onchange=e=>{
+  if(e.target.value!=="") step(Number(e.target.value));
+  e.target.value="";
+};
+$("area").onchange=()=>show(index);
+$("speed").onchange=()=>{if(timer){stopPlayback();play()}};
+window.onresize=()=>show(index);
+show(0);
+</script>
+</html>
