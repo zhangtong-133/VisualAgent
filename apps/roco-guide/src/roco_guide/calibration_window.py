@@ -106,13 +106,15 @@ class CalibrationWindow:
             box = self.view.rect
             if box.x <= event.x <= box.x + box.width and box.y <= event.y <= box.y + box.height:
                 self.start = self.view.original(event.x, event.y)
+                # 新框尚未有效时，禁用保存，不能误存上次选区。
+                self.fields[2].set("0")
 
     def drag(self, event):
         if self.start is None:
             return
         box = self.view.square(self.start, self.view.original(event.x, event.y))
-        if box.width:
-            for field, value in zip(self.fields, (box.x, box.y, box.width)):
+        for field, value in zip(self.fields, (box.x, box.y, box.width)):
+            if field.get() != str(value):
                 field.set(str(value))
         if event.type == tk.EventType.ButtonRelease:
             self.start = None

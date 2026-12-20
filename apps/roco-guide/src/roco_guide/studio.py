@@ -87,6 +87,7 @@ class Studio:
         label(right, "地图样区", 17, WHITE, True).pack(fill="x")
         self.numbers(right, [("缩放级别", self.zoom), ("到达半径", self.radius), ("偏航阈值", self.corridor)])
         self.values = [tk.StringVar(root, v) for v in ("G", "0", "0", "2", "2")]
+        self.area_baseline = self.area_fields()
         self.numbers(right, list(zip(("图层", "起始 X", "起始 Y", "列数", "行数"), self.values)))
         tools = tk.Frame(right, bg=PANEL)
         tools.pack(fill="x", pady=8)
@@ -133,8 +134,7 @@ class Studio:
 
     def describe(self):
         try:
-            points = self.paths["points"].get()
-            route = load_route(Path(self.paths["route"].get()), Path(points) if points else None)
+            route = load_route(self.input_path("route") or Path(), self.input_path("points"))
             count = route.summary
             self.notice.configure(text=f"{route.name}   ·   已解析 {count['resolved']} / {count['nodes']} 个节点"
                                        f"   ·   {count['segments']} 段", fg=MINT)
@@ -151,7 +151,7 @@ class Studio:
         image = None
         if self.mode.get() == "simulation" and self.paths["manifest"].get():
             try:
-                recording, _ = load_tracking_input(Path(self.paths["manifest"].get()), None)
+                recording, _ = load_tracking_input(self.input_path("manifest"), None)
                 image = recording.frames[0][0].image
             except (ValueError, OSError) as exc:
                 self.notice.configure(text=str(exc), fg=GOLD)
@@ -166,7 +166,7 @@ class Studio:
         saved = self.paths["calibration"].get()
         if image and saved:
             try:
-                editor.apply(Calibration.load(Path(saved)))
+                editor.apply(Calibration.load(self.input_path("calibration")))
             except (OSError, ValueError) as exc:
                 messagebox.showwarning("请重新标定", str(exc), parent=dialog)
         dialog.grab_set()
@@ -175,13 +175,23 @@ class Studio:
             self.paths["calibration"].set(str(editor.saved))
 
     def show_areas(self):
+        self.area_baseline = self.area_fields()
         self.listing.delete(0, "end")
         for layer, x, y, cols, rows in self.areas:
             self.listing.insert("end", f" {layer:<7} ({x:>4}, {y:>4})      {cols} × {rows}")
 
+    def area_fields(self):
+        return tuple(value.get().strip() for value in self.values)
+
+    def reset_area(self):
+        for field, value in zip(self.values, ("G", "0", "0", "2", "2")):
+            field.set(value)
+        self.show_areas()
+
     def fields(self):
         return (self.mode.get(), self.radius.get(), self.corridor.get(), self.zoom.get(),
-                tuple(v.get() for v in self.paths.values()), tuple(self.areas))
+                tuple(v.get() for v in self.paths.values()), tuple(self.areas),
+                self.area_fields() != self.area_baseline)
 
     def discard_changes(self):
         return self.fields() == self.saved_fields or messagebox.askyesno(
@@ -198,15 +208,20 @@ class Studio:
         for field in self.paths.values():
             field.set("")
         self.areas.clear()
-        self.show_areas()
+        self.reset_area()
         self.saved_fields = self.fields()
         self.title.configure(text="ROCO  /  GUIDE     新建导航配置")
         self.notice.configure(text="选择路线和输入源，添加地图样区后打开导航。", fg=MUTED)
 
     def select_area(self, event):
         if self.listing.curselection():
+            if self.area_fields() != self.area_baseline and not messagebox.askyesno(
+                    "样区尚未应用", "放弃当前样区输入并切换到选中行吗？", parent=self.root):
+                self.listing.selection_clear(0, "end")
+                return
             for field, value in zip(self.values, self.areas[self.listing.curselection()[0]]):
                 field.set(str(value))
+            self.area_baseline = self.area_fields()
 
     def add_area(self, index=None):
         try:
@@ -226,19 +241,33 @@ class Studio:
     def edit_area(self):
         if self.listing.curselection():
             self.add_area(self.listing.curselection()[0])
+        else:
+            self.notice.configure(text="请先选中要修改的样区。", fg=GOLD)
 
     def remove_area(self):
         if self.listing.curselection():
+            if self.area_fields() != self.area_baseline:
+                self.notice.configure(text="请先应用或撤销样区修改。", fg=GOLD)
+                return
             self.areas.pop(self.listing.curselection()[0])
             self.show_areas()
 
+    def input_path(self, key):
+        value = self.paths[key].get().strip()
+        base = self.path.parent if self.path else Path.cwd()
+        return (base / value).resolve() if value else None
+
     def profile(self):
-        paths = {k: Path(v.get().strip()).resolve() if v.get().strip() else None for k, v in self.paths.items()}
+        if self.area_fields() != self.area_baseline:
+            raise ValueError("样区输入尚未应用，请先点击“添加”或“修改”。")
+        paths = {key: self.input_path(key) for key in PATHS}
         areas = tuple(TileRegion(layer, int(self.zoom.get()), *coords) for layer, *coords in self.areas)
         return Profile(**paths, mode=self.mode.get(), areas=areas, radius=float(self.radius.get()),
                        corridor=float(self.corridor.get()))
 
     def load(self, path):
+        path = path.resolve()
+        content = path.read_bytes()
         data = Profile.load(path)
         self.mode.set(data.mode)
         for key, field in self.paths.items():
@@ -247,8 +276,9 @@ class Studio:
         self.radius.set(str(data.radius))
         self.corridor.set(str(data.corridor))
         self.areas = [(r.layer, r.left, r.top, r.columns, r.rows) for r in data.areas]
-        self.show_areas()
+        self.reset_area()
         self.path = path
+        self.saved_content = content
         self.saved_fields = self.fields()
         self.title.configure(text=f"ROCO  /  GUIDE     {path.name}")
         self.describe()
@@ -272,8 +302,16 @@ class Studio:
         if not path:
             return self.save_as()
         try:
-            self.profile().save(path)
+            path = path.resolve()
+            if self.path == path and (not path.exists() or path.read_bytes() != self.saved_content):
+                raise ValueError("原配置已被外部修改或删除，请重新打开或另存。")
+            profile = self.profile()
+            profile.save(path)
+            # 另存到其他目录时继续指向原来的资源。
+            for key in PATHS:
+                self.paths[key].set(str(getattr(profile, key) or ""))
             self.path = path
+            self.saved_content = path.read_bytes()
             self.saved_fields = self.fields()
             self.title.configure(text=f"ROCO  /  GUIDE     {path.name}")
             self.notice.configure(text=f"已保存 {path.name}", fg=MINT)

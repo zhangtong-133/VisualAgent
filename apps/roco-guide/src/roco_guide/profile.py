@@ -51,7 +51,7 @@ class Profile:
             raise ValueError("进度文件不能与输入文件相同")
 
     def save(self, path: Path) -> None:
-        if path.resolve() in (getattr(self, key) for key in PATHS):
+        if path.resolve() in (p.resolve() for key in PATHS if (p := getattr(self, key)) is not None):
             raise ValueError("导航配置需与其他文件分开保存")
         data = asdict(self)
         for key in PATHS:
@@ -84,7 +84,10 @@ class Profile:
                 ):
                     raise ValueError("请检查样区参数")
             data["areas"] = tuple(TileRegion(**area) for area in areas)
-            return cls(**data)
+            profile = cls(**data)
+            if profile.progress == path.resolve():
+                raise ValueError("进度文件不能指向导航配置")
+            return profile
         except (KeyError, TypeError, OverflowError) as exc:
             raise ValueError("导航配置缺少必要参数或参数类型错误") from exc
 
