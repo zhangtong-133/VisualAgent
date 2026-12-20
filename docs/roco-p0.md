@@ -95,6 +95,8 @@ with NavigationSession(index, follower=follower, progress_path=path) as session:
 
 Windows 屏幕采集仅通过 Python 显式开启。使用 [screen_frames](../apps/roco-guide/src/roco_guide/capture.py) 的 `with screen_frames(region, source_size, calibration_id, fps=10) as frames:`，将上述循环的输入换成 `frames`。标定使用默认屏幕像素尺寸和正方形 `BoundingBox`。仅请求该矩形，无新画面时暂停，退出上下文释放设备。
 
+持续测试使用下方 `switching.py` 生成的 1.0 倍样本。跨区模式按实际节奏运行，每轮重开进度库核验完成状态。单会话模式加速重复静止画面，每模拟分钟插入一次丢帧，检查恢复和重复计点。CSV 中 `seconds` 为实际耗时，`rss_mib` 和 Windows 的 `private_mib` 为每轮末的工作集和私有提交量。比较预热后的多轮趋势，不能据此估算瞬时峰值或真实驱动占用。
+
 ### 导航回放
 
 给下方带 `--route` 的 `track-global` 命令加 `--navigation data/roco/navigation.html`，指定新文件名。浏览器离线打开即可播放、逐帧查看、跳转到达记录或切换样区。可与 `--progress` 同用，页面只回放本段录制，进度包含此前已访问的节点。
@@ -115,6 +117,8 @@ $d = 'data/roco/bwiki-s3-26a5d14'
 & $guide locate-global --image data/roco/global-run/west.png --region 744 24 192 192 --zoom 8 --tile-root $d --area G -2 0 2 2 --area B1 0 0 2 2
 # 复用上一步缓存，生成切换回放及逐帧报告。下面的命令仅检索回放途经的五个已收录区域。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/switching.py --tile-root $d --output data/roco/switch-run
+.\.venv\Scripts\python apps/roco-guide/benchmarks/soak.py --tile-root $d --sample data/roco/switch-run/1.0 --cycles 70 --output data/roco/soak.csv
+.\.venv\Scripts\python apps/roco-guide/benchmarks/soak.py --tile-root $d --sample data/roco/switch-run/1.0 --steady-minutes 60 --output data/roco/steady.csv
 & $guide track-global --manifest data/roco/switch-run/1.0/minimap.json --route data/roco/switch-run/1.0/route.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
 # 多区域复测输出每组 JSON 和汇总 CSV。缓存齐全后可去掉 --download，每次使用新输出目录。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/regions.py --tile-root $d --output data/roco/stress-run --download
