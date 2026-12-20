@@ -10,6 +10,7 @@ from .calibration import Calibration
 from .calibration_window import CalibrationWindow
 from .inputs import load_tracking_input
 from .profile import PATHS, Profile
+from .resource_window import ResourceWindow
 from .routes import load_route
 from .tiles import TileRegion
 from .widgets import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label
@@ -86,7 +87,10 @@ class Studio:
         label(left, "进度留空时每次从头开始。切换路线或输入模式后请分开保存。",
               13, MUTED).pack(fill="x", pady=10)
 
-        label(right, "地图样区", 17, WHITE, True).pack(fill="x")
+        heading = tk.Frame(right, bg=PANEL)
+        heading.pack(fill="x")
+        label(heading, "地图样区", 17, WHITE, True).pack(side="left")
+        small_button(heading, "地图资源", self.manage_resources).pack(side="right")
         self.numbers(right, [("缩放级别", self.zoom), ("到达半径", self.radius), ("偏航阈值", self.corridor)])
         self.values = [tk.StringVar(root, v) for v in ("G", "0", "0", "2", "2")]
         self.area_baseline = self.area_fields()
@@ -259,11 +263,32 @@ class Studio:
         base = self.path.parent if self.path else Path.cwd()
         return (base / value).resolve() if value else None
 
-    def profile(self):
+    def regions(self):
         if self.area_fields() != self.area_baseline:
             raise ValueError("样区输入尚未应用，请先点击“添加”或“修改”。")
+        return tuple(TileRegion(layer, int(self.zoom.get()), *coords) for layer, *coords in self.areas)
+
+    def manage_resources(self):
+        if self.busy:
+            return
+        try:
+            areas = self.regions()
+            if not areas:
+                raise ValueError("请先添加地图样区。")
+            if not self.input_path("tiles"):
+                self.browse("tiles")
+            root = self.input_path("tiles")
+            if not root:
+                return
+        except (ValueError, OSError) as exc:
+            self.notice.configure(text=str(exc), fg=GOLD)
+            return
+        dialog = ResourceWindow(self.root, self.pool, root, areas)
+        self.root.wait_window(dialog)
+
+    def profile(self):
+        areas = self.regions()
         paths = {key: self.input_path(key) for key in PATHS}
-        areas = tuple(TileRegion(layer, int(self.zoom.get()), *coords) for layer, *coords in self.areas)
         return Profile(**paths, mode=self.mode.get(), areas=areas, radius=float(self.radius.get()),
                        corridor=float(self.corridor.get()))
 

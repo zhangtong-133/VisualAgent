@@ -1,5 +1,6 @@
 import json
 import unittest
+from concurrent.futures import CancelledError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from roco_guide.demo import draw_marker
 from roco_guide.marker import player_candidates
 from roco_guide.minimap.dataset import load_dataset
 from roco_guide.minimap.demo import write_demo
-from roco_guide.resources import cache_tiles
+from roco_guide.resources import cache_areas, cache_tiles
 from roco_guide.tiles import TileRegion
 from visual_agent.capabilities.perception.frame import Frame
 
@@ -58,6 +59,31 @@ class ResourceTests(unittest.TestCase):
         report = cache_tiles(self.root, self.region)
         self.assertEqual(report["invalid"], ["tiles-G/8/tile-4_-5.png"])
         self.assertEqual(report["missing"], ["tiles-G/8/tile-5_-5.png"])
+
+    @patch("roco_guide.resources._download")
+    def test_scan_deduplicates_overlapping_areas_offline(self, fetch):
+        areas = (self.region, TileRegion("G", 8, 5, -5, 2, 1), TileRegion("B1", 8, 5, -5, 1, 1))
+        updates = []
+        report = cache_areas(self.root, areas, progress=lambda n, total: updates.append((n, total)))
+        self.assertEqual(len(report["missing"]), 4)
+        self.assertEqual(updates, [(i, 4) for i in range(5)])
+        fetch.assert_not_called()
+
+    @patch("roco_guide.resources._download")
+    def test_validate_all_areas_before_first_download(self, fetch):
+        for bad in (TileRegion("X", 8, 0, 0, 1, 1), TileRegion("G", 8, 0, 0, 16, 16)):
+            with self.assertRaises(ValueError):
+                cache_areas(self.root, (self.region, bad), download=True)
+        fetch.assert_not_called()
+
+    @patch("roco_guide.resources._download")
+    def test_cancel_during_transfer_and_resume(self, fetch):
+        fetch.return_value = self.data
+        with self.assertRaises(CancelledError):
+            cache_areas(self.root, (self.region,), download=True, cancelled=lambda: fetch.call_count == 2)
+        report = cache_tiles(self.root, self.region, download=True)
+        self.assertEqual((report["cached"], report["downloaded"]), (1, 1))
+        self.assertTrue(report["ready"])
 
     def test_marker_inside_amber_terrain(self):
         image = np.zeros((540, 960, 3), np.uint8)

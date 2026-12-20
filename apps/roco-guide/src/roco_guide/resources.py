@@ -1,5 +1,7 @@
 """BWIKI S3 样区缓存与本地瓦片读取。仅在显式请求时下载缺块。"""
 
+from collections.abc import Callable
+from concurrent.futures import CancelledError
 from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
@@ -72,13 +74,30 @@ def _download(url: str) -> bytes:
 
 def cache_tiles(root: Path, region: TileRegion, *, download: bool = False) -> dict:
     """逐块校验后发布。中断后可重跑，已有损坏文件交给用户核对。"""
-    if region.layer not in {"G", "B1", "B2"}:
-        raise ValueError("S3 仅支持 G、B1、B2 图层")
-    paths = tile_paths(root, region, bwiki=True)
+    return cache_areas(root, (region,), download=download)
+
+
+def cache_areas(root: Path, areas: tuple[TileRegion, ...], *, download: bool = False,
+                cancelled: Callable[[], bool] | None = None,
+                progress: Callable[[int, int], None] | None = None) -> dict:
+    """先校验整批范围，再按路径去重，避免相邻样区重复下载。"""
+    if not areas or sum(r.columns * r.rows for r in areas) > MAX_TILES:
+        raise ValueError(f"请添加样区，总计不超过 {MAX_TILES} 块瓦片")
+    if root.exists() and not root.is_dir():
+        raise ValueError("瓦片目录不能是文件")
+    paths = {}
+    for region in areas:
+        if region.layer not in {"G", "B1", "B2"}:
+            raise ValueError("S3 仅支持 G、B1、B2 图层")
+        paths.update(dict.fromkeys(tile_paths(root, region, bwiki=True)))
     hits = fetched = 0
     missing = []
     invalid = []
-    for path in paths:
+    for index, path in enumerate(paths):
+        if cancelled and cancelled():
+            raise CancelledError
+        if progress:
+            progress(index, len(paths))
         relative = path.relative_to(root).as_posix()
         if path.exists():
             if not path.is_file():
@@ -93,9 +112,13 @@ def cache_tiles(root: Path, region: TileRegion, *, download: bool = False) -> di
             missing.append(relative)
         else:
             data = _download(f"{BASE_URL}/{relative}")
+            if cancelled and cancelled():
+                raise CancelledError
             _decode(data, path)
             path.parent.mkdir(parents=True, exist_ok=True)
             write_new(path, data)
             fetched += 1
+    if progress:
+        progress(len(paths), len(paths))
     return {"source": BASE_URL, "total": len(paths), "cached": hits, "downloaded": fetched,
             "missing": missing, "invalid": invalid, "ready": not missing and not invalid}
