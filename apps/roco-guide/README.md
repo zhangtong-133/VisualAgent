@@ -25,7 +25,7 @@ python -m pip install ".[vision]" ./apps/roco-guide pyinstaller==6.22.3
 python apps/roco-guide/windows/build.py
 ```
 
-选用已知能走完的模拟配置验收。下面的命令不采集屏幕，也不读写导航进度。退出码 0 表示完成，1 表示加载或运行失败，2 表示参数或模式不符，3 表示回放结束但路线未完成。
+选用五分钟内能走完的模拟配置验收。下面的命令不采集屏幕，也不读写导航进度。退出码 0 表示完成，1 表示加载失败、运行失败或回放超时，2 表示参数或模式不符，3 表示回放结束但路线未完成。
 
 ```powershell
 (Start-Process .\dist\RocoGuide.exe -ArgumentList '--check-profile "D:\回放\配置.json"' -Wait -PassThru -WindowStyle Hidden).ExitCode

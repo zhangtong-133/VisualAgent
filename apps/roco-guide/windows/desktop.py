@@ -16,7 +16,12 @@ def check_replay(path: Path) -> int:
     _, index, source, follower, _ = profile.prepare()
     worker = LiveRun(index, source, follower)
     worker.start()
-    worker.join()
+    # 错误的帧时间戳可能令无窗口验收长时间等待。超时后唤醒回放线程。
+    worker.join(timeout=300)
+    if worker.is_alive():
+        worker.request("stopped")
+        worker.join()
+        return 1
     result = worker.latest
     if result.state != "finished" or not result.update:
         return 1

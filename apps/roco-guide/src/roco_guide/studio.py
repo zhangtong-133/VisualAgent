@@ -1,5 +1,6 @@
 """路线和输入源配置窗口。导航窗口关闭后回到当前方案。"""
 
+import sys
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -367,6 +368,16 @@ class Studio:
 
 def run_studio(path=None):
     root = tk.Tk()
-    Studio(root, path)
+    if sys.stderr is None:
+        # 无控制台时 Tk 默认会丢失事件回调异常。
+        def report_error(kind, error, traceback):
+            messagebox.showerror("操作失败", str(error) or kind.__name__, parent=root)
+
+        root.report_callback_exception = report_error
+    try:
+        Studio(root, path)
+    except Exception:
+        root.destroy()
+        raise
     root.mainloop()
     return {"state": "closed"}
