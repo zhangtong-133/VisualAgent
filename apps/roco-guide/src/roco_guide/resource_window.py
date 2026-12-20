@@ -19,7 +19,7 @@ class ResourceWindow(tk.Toplevel):
         self.cancel = Event()
         self.updates = SimpleQueue()
         self.task = None
-        self.missing = 0
+        self.missing = frozenset()
         self.title("Roco Guide · 地图资源")
         self.transient(parent)
         self.minsize(680, 430)
@@ -57,7 +57,7 @@ class ResourceWindow(tk.Toplevel):
 
     def confirm(self):
         if self.missing and messagebox.askyesno(
-                "下载地图瓦片", f"从 BWIKI S3 补齐 {self.missing} 块缺失瓦片？\n"
+                "下载地图瓦片", f"从 BWIKI S3 补齐 {len(self.missing)} 块缺失瓦片？\n"
                 f"{self.directory}\n已有文件不会被覆盖。", parent=self):
             self.start(download=True)
 
@@ -74,6 +74,7 @@ class ResourceWindow(tk.Toplevel):
         self.status.configure(text=self.action, fg=WHITE)
         queue = self.updates
         self.task = self.pool.submit(cache_areas, self.directory, self.areas, download=download,
+                                     approved=self.missing if download else None,
                                      cancelled=self.cancel.is_set,
                                      progress=lambda done, total: queue.put((done, total)))
         self.after(80, self.poll)
@@ -94,7 +95,7 @@ class ResourceWindow(tk.Toplevel):
         task, self.task = self.task, None
         self.refresh.configure(state="normal")
         self.stop.configure(text="关闭", state="normal")
-        self.missing = 0
+        self.missing = frozenset()
         try:
             report = task.result()
         except CancelledError:
@@ -106,10 +107,10 @@ class ResourceWindow(tk.Toplevel):
             self.show_report(report)
 
     def show_report(self, report):
-        self.missing = len(report["missing"])
+        self.missing = frozenset(report["missing"])
         self.fetch.configure(state="normal" if self.missing else "disabled")
         summary = (f"共 {report['total']} 块    已有 {report['cached']}    新增 {report['downloaded']}"
-                   f"    缺失 {self.missing}    异常 {len(report['invalid'])}")
+                   f"    缺失 {len(self.missing)}    异常 {len(report['invalid'])}")
         self.status.configure(text=summary, fg=MINT if report["ready"] else GOLD)
         if report["ready"]:
             self.details.insert("end", "全部瓦片校验通过，可以关闭窗口继续配置导航。")

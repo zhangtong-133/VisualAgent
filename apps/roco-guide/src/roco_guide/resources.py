@@ -78,6 +78,7 @@ def cache_tiles(root: Path, region: TileRegion, *, download: bool = False) -> di
 
 
 def cache_areas(root: Path, areas: tuple[TileRegion, ...], *, download: bool = False,
+                approved: frozenset[str] | None = None,
                 cancelled: Callable[[], bool] | None = None,
                 progress: Callable[[int, int], None] | None = None) -> dict:
     """先校验整批范围，再按路径去重，避免相邻样区重复下载。"""
@@ -106,11 +107,14 @@ def cache_areas(root: Path, areas: tuple[TileRegion, ...], *, download: bool = F
             try:
                 read_tile(path)
                 hits += 1
-            except ValueError:
+            except (ValueError, OSError):
                 invalid.append(relative)
-        elif not download:
+        # 两次扫描之间文件可能被移走。仅下载用户确认时列出的缺块。
+        elif not download or (approved is not None and relative not in approved):
             missing.append(relative)
         else:
+            if not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"瓦片路径指向缓存目录之外：{relative}")
             data = _download(f"{BASE_URL}/{relative}")
             if cancelled and cancelled():
                 raise CancelledError

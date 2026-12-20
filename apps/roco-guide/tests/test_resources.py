@@ -85,6 +85,24 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual((report["cached"], report["downloaded"]), (1, 1))
         self.assertTrue(report["ready"])
 
+    @patch("roco_guide.resources._download")
+    def test_download_respects_confirmed_list_when_cache_changes(self, fetch):
+        fetch.return_value = self.data
+        approved = frozenset({"tiles-G/8/tile-5_-5.png"})
+        report = cache_areas(self.root, (self.region,), download=True, approved=approved)
+        self.assertEqual(report["missing"], ["tiles-G/8/tile-4_-5.png"])
+        self.assertEqual(report["downloaded"], 1)
+        fetch.assert_called_once()
+
+    @patch("roco_guide.resources.read_tile", side_effect=PermissionError)
+    def test_unreadable_tile_does_not_abort_scan(self, read):
+        path = self.root / "tiles-G/8/tile-4_-5.png"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.data)
+        report = cache_tiles(self.root, self.region)
+        self.assertEqual(len(report["invalid"]), 1)
+        self.assertEqual(len(report["missing"]), 1)
+
     def test_marker_inside_amber_terrain(self):
         image = np.zeros((540, 960, 3), np.uint8)
         cv2.circle(image, (480, 270), 60, (26, 142, 231), -1)
