@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from math import isfinite
+from threading import Lock
 from time import monotonic, sleep
 
 from visual_agent.application.replay.manifest import Recording
@@ -13,6 +14,8 @@ from visual_agent.capabilities.perception.models import BoundingBox
 from visual_agent.capabilities.perception.sources import read_image
 
 from .session import NavigationSession, NavigationUpdate
+
+_screen_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,6 @@ def simulated_frames(recording: Recording) -> Iterator[Capture]:
     region = recording.region
     if region is None or region.width != region.height:
         raise ValueError("模拟输入需要正方形小地图 region")
-    origin = None
     previous = None
     for sample, _ in recording.frames:
         if sample.captured_at > sample.evaluated_at:
@@ -60,7 +62,7 @@ def simulated_frames(recording: Recording) -> Iterator[Capture]:
             yield Capture(reason="stale_frame")
             continue
         # 首个有效采集时间作为基准，避免异常首帧使整段输入过期。
-        if origin is None:
+        if previous is None:
             origin = sample.captured_at
             started = monotonic()
         offset = sample.captured_at - origin
@@ -79,13 +81,15 @@ def simulated_frames(recording: Recording) -> Iterator[Capture]:
             continue
         height, width = image.shape[:2]
         if (width, height) != recording.source_size:
+            del image
             yield Capture(reason="view_mismatch")
             continue
         frame = Frame.from_image(image, source="simulation", captured_at=captured,
                                  calibration_id=sample.calibration_id)
+        del image
         previous = sample
         yield Capture(view=frame.crop(region))
-        del frame, image
+        del frame
 
 
 @contextmanager
@@ -112,6 +116,9 @@ def screen_frames(region: BoundingBox, source_size: tuple[int, int], calibration
                 raise ValueError("屏幕尺寸与标定不一致，请重新标定")
             captured = datetime.now(UTC)
             image = camera.grab(region=bounds, new_frame_only=True)
+            # DXcam 可能在 grab 内重建显示输出，旧标定不能用于新分辨率。
+            if (camera.width, camera.height) != source_size:
+                raise ValueError("采集期间屏幕尺寸改变，请重新标定")
             if image is None:
                 yield Capture(reason="no_new_frame")
             elif image.shape[:2] != (region.height, region.width):
@@ -121,9 +128,19 @@ def screen_frames(region: BoundingBox, source_size: tuple[int, int], calibration
                 yield Capture(view=Frame.from_image(image, source=f"screen:{source_size}:{bounds}",
                                                     captured_at=captured, calibration_id=calibration_id))
 
-    with dxcam.create(output_color="BGR") as camera:
-        frames = stream()
-        try:
-            yield frames
-        finally:
-            frames.close()
+    # 默认输出的设备可能被 DXcam 复用。后台缓冲模式无法保证只返回新帧，
+    # 也不能由本上下文关闭其他调用方正在使用的设备。
+    if not _screen_lock.acquire(blocking=False):
+        raise RuntimeError("默认屏幕采集流已打开")
+    try:
+        device = dxcam.create(output_color="BGR")
+        if device.is_capturing:
+            raise RuntimeError("默认屏幕正在后台采集，无法保证帧的新鲜度")
+        with device as camera:
+            frames = stream()
+            try:
+                yield frames
+            finally:
+                frames.close()
+    finally:
+        _screen_lock.release()

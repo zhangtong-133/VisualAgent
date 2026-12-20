@@ -74,8 +74,41 @@ class CaptureTests(unittest.TestCase):
                          ["future_frame", None, "image_unavailable", "calibration_mismatch",
                           "stale_frame", "image_unavailable", None, "out_of_order"])
 
+    def test_unreadable_first_image_cannot_shift_schedule(self):
+        data = self.recording(900, 0, 100)
+        data["frames"][0]["image"] = "missing.png"
+        items = list(simulated_frames(parse_recording(data, self.root, templates=False)))
+        self.assertEqual([item.reason for item in items], ["image_unavailable", None, None])
+        self.assertAlmostEqual(self.now, 0.1)
+
+    def test_shared_camera_and_resize_cleanup(self):
+        device = MagicMock()
+        camera = device.__enter__.return_value
+        camera.width, camera.height = 20, 10
+        args = BoundingBox(3, 2, 4, 4), (20, 10), "a"
+
+        def resize(**kwargs):
+            camera.width = 30
+            return np.zeros((4, 4, 3), np.uint8)
+
+        with patch.dict("sys.modules", dxcam=Mock(create=Mock(return_value=device))):
+            device.is_capturing = True
+            with self.assertRaisesRegex(RuntimeError, "后台采集"), screen_frames(*args):
+                self.fail()
+            device.__exit__.assert_not_called()
+            device.is_capturing = False
+            camera.grab.side_effect = resize
+            with self.assertRaisesRegex(ValueError, "尺寸改变"), screen_frames(*args) as stream:
+                with self.assertRaisesRegex(RuntimeError, "已打开"), screen_frames(*args):
+                    self.fail()
+                next(stream)
+            device.__exit__.assert_called_once()
+            with screen_frames(*args):
+                pass
+
     def test_screen_uses_roi_only_and_closes_on_early_exit(self):
         module = MagicMock()
+        module.create.return_value.is_capturing = False
         camera = module.create.return_value.__enter__.return_value
         camera.width, camera.height = 20, 10
         pixels = np.zeros((4, 4, 3), np.uint8)
