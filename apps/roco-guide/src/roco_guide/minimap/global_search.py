@@ -90,6 +90,10 @@ class GlobalIndex:
         reason = marker_error(view)
         if reason:
             return GlobalFix(reason)
+        return self.search_validated(view)
+
+    def search_validated(self, view: Frame) -> GlobalFix:
+        """调用者已检查尺寸、标定及唯一的居中标记，局部失败时无需重复识别。"""
         result = self._search(view, False)
         if result.reason == "no_landmarks" and self.template.dark_view(view):
             return self._search(brighten(view), True)

@@ -61,6 +61,12 @@
 
 0.6.0 用 12 个样区同时搜索，按 3 种已知比例模拟移动、旋转和噪声。正确 94/108（新增样区 17/27），未定位 14 帧。另有 87 帧遮挡、双箭头或未收录画面均未输出。此测试验证单帧搜索，未验证连续传送恢复或完整世界地图。
 
+### 自动切换
+
+`track-global` 复用全局搜索的 `--tile-root`、`--zoom` 和多个 `--area`，用 `--manifest` 读取连续帧与小地图区域。比例优先取 `--scale`，其次为 `minimap.scale`，默认 1。忽略已知起点与路线标注。逐帧 `mode` 为全局搜索、局部追踪或暂停，只有 `fix` 非空才有确认位置。
+
+启动、失联及跳变后需两帧一致。稳定时仅搜索上一位置附近，低分或位移异常时当帧回退全局，每秒按采集时间复核。局部相似纹理仍可能造成短时误锁。0.7.0 在 12 个候选样区的三组模拟回放中正确定位 175/210，21 帧应暂停画面均未输出。0.75 倍时新增 B1 样区连续 8 帧缺少地标。
+
 ## 复测
 
 在项目根目录使用 Python 3.12 和[视觉环境](../README.md#视觉感知)。[独立应用](../apps/roco-guide/src/roco_guide/minimap/)复用通用回放和路径规划，不采集桌面或操作游戏。
@@ -73,6 +79,9 @@ $d = 'data/roco/bwiki-s3-26a5d14'
 # 全局搜索复测生成 results.csv 和模拟截图，输出目录须未使用。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/global_search.py --tile-root $d --output data/roco/global-run --download
 & $guide locate-global --image data/roco/global-run/west.png --region 744 24 192 192 --zoom 8 --tile-root $d --area G -2 0 2 2 --area B1 0 0 2 2
+# 复用上一步缓存，生成切换回放及逐帧报告。下面的命令仅检索回放途经的五个已收录区域。
+.\.venv\Scripts\python apps/roco-guide/benchmarks/switching.py --tile-root $d --output data/roco/switch-run
+& $guide track-global --manifest data/roco/switch-run/1.0/minimap.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
 # 多区域复测输出每组 JSON 和汇总 CSV。缓存齐全后可去掉 --download，每次使用新输出目录。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/regions.py --tile-root $d --output data/roco/stress-run --download
 & $guide cache-tiles --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --download

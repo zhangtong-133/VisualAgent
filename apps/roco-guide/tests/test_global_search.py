@@ -3,6 +3,7 @@
 import json
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,8 +15,9 @@ import numpy as np
 from visual_agent.capabilities.perception.frame import Frame
 from visual_agent.capabilities.perception.models import BoundingBox
 from roco_guide.cli import main
+from roco_guide.minimap.auto_tracking import AutoTracker
 from roco_guide.minimap.demo import REGION, SIDE, _atlas, _scene
-from roco_guide.minimap.global_search import GlobalIndex
+from roco_guide.minimap.global_search import GlobalFix, GlobalIndex
 from roco_guide.minimap.matching import Match
 from roco_guide.tiles import TileRegion
 
@@ -78,6 +80,57 @@ class GlobalSearchTests(unittest.TestCase):
         self.save(second, image[:, 256:])
         fix = GlobalIndex(self.root, [self.ground, second], SIDE, 1).locate(self.view(image, (365, 320)))
         np.testing.assert_allclose(fix.world, self.ground.to_world(365, 320), atol=1)
+
+    def sample(self, image, ms, kind="move"):
+        at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(milliseconds=ms)
+        return Frame.from_image(self.scene(image, kind=kind), captured_at=at).crop(BoundingBox(*REGION))
+
+    def test_auto_switching_requires_two_consistent_global_fixes(self):
+        index = GlobalIndex(self.root, [self.ground, self.lower], SIDE, 1)
+        tracker = AutoTracker(index)
+        self.assertEqual(tracker.locate(self.sample(self.a, 0)).reason, "confirming")
+        self.assertEqual(tracker.locate(self.sample(self.a, 100)).fix.region, self.ground)
+        with patch.object(index, "search_validated", side_effect=AssertionError("不应全局搜索")):
+            self.assertEqual(tracker.locate(self.sample(self.a, 200)).mode, "local")
+        for ms, image in [(300, self.b), (400, self.a), (500, self.b)]:
+            result = tracker.locate(self.sample(image, ms))
+            self.assertEqual(result.reason, "confirming")
+            self.assertIsNone(result.fix)
+        self.assertEqual(tracker.locate(self.sample(self.b, 600)).fix.region, self.lower)
+        self.assertEqual(tracker.locate(self.sample(self.b, 700)).mode, "local")
+        self.assertEqual(tracker.locate(self.sample(self.b, 800, "covered")).mode, "paused")
+        self.assertIsNone(tracker.locate(self.sample(self.b, 900)).fix)
+        self.assertEqual(tracker.locate(self.sample(self.b, 900)).reason, "out_of_order")
+        self.assertIsNone(tracker.locate(self.sample(self.b, 1000)).fix)
+        self.assertIsNone(tracker.locate(self.sample(self.b, 1700)).fix)
+
+    def test_periodic_global_check_rejects_conflict(self):
+        tracker = AutoTracker(GlobalIndex(self.root, [self.ground], SIDE, 1))
+        for ms in (0, 100, 600):
+            tracker.locate(self.sample(self.a, ms))
+        with patch.object(tracker.index, "search_validated", return_value=GlobalFix("ambiguous_regions")):
+            result = tracker.locate(self.sample(self.a, 1100))
+        self.assertEqual(result.reason, "ambiguous_regions")
+        self.assertIsNone(tracker.anchor)
+        self.assertIsNone(tracker.locate(self.sample(self.a, 1200)).fix)
+
+    def test_track_cli_stale_frame_clears_anchor(self):
+        (self.root / "frame.png").write_bytes(cv2.imencode(".png", self.scene(self.a))[1].tobytes())
+        (self.root / "grid.txt").write_text(".")
+        frames = [dict(image="frame.png", calibration_id="a", captured_ms=t,
+                       evaluated_ms=t + (90 if t == 300 else 1)) for t in range(0, 600, 100)]
+        manifest = self.root / "recording.json"
+        manifest.write_text(json.dumps(dict(map="grid.txt", source_size=[960, 540], region=REGION,
+                                            calibration_id="a", max_frame_age_ms=50, frames=frames)))
+        with redirect_stdout(StringIO()) as stdout:
+            status = main(["track-global", "--manifest", str(manifest), "--tile-root", str(self.root),
+                           "--zoom", "8", "--area", "G", "-2", "1", "2", "2"])
+        self.assertEqual(status, 0)
+        rows = json.loads(stdout.getvalue())["frames"]
+        self.assertEqual([row["mode"] for row in rows], ["global", "global", "local", "paused", "global", "global"])
+        self.assertEqual(rows[3]["reason"], "stale_frame")
+        self.assertEqual(rows[4]["reason"], "confirming")
+        self.assertIsNone(rows[4]["fix"])
 
     def test_cli_and_unknown_region(self):
         image = self.root / "帧.png"

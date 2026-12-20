@@ -28,11 +28,15 @@ def _parser() -> argparse.ArgumentParser:
     search = commands.add_parser("locate-global", allow_abbrev=False, help="在多个本地样区搜索小地图位置")
     search.add_argument("--image", required=True, type=Path, help="完整截图，保留原分辨率")
     search.add_argument("--region", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
-    search.add_argument("--tile-root", type=Path, required=True)
-    search.add_argument("--zoom", type=int, required=True)
-    search.add_argument("--scale", type=float, default=1.0, help="每个小地图像素对应的底图像素数")
-    search.add_argument("--area", nargs=5, action="append", required=True,
-                        metavar=("LAYER", "X", "Y", "COLS", "ROWS"), help="可重复指定候选样区")
+    track = commands.add_parser("track-global", allow_abbrev=False, help="回放小地图并自动切换全局搜索与局部追踪")
+    track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
+    for command in (search, track):
+        command.add_argument("--tile-root", type=Path, required=True)
+        command.add_argument("--zoom", type=int, required=True)
+        command.add_argument("--scale", type=float, help="每个小地图像素对应的底图像素数")
+        command.add_argument("--area", nargs=5, action="append", required=True,
+                             metavar=("LAYER", "X", "Y", "COLS", "ROWS"), help="可重复指定候选样区")
+    search.set_defaults(scale=1.0)
     single = commands.add_parser("locate", allow_abbrev=False, help="在参考图上定位一张大地图截图中的角色")
     single.add_argument("--image", type=Path, required=True, help="当前地图截图")
     replay = commands.add_parser("replay", allow_abbrev=False, help="按标定区域和人工栅格逐帧评估")
@@ -161,11 +165,15 @@ def _map_command(args: argparse.Namespace) -> dict:
 
 
 def _run(args: argparse.Namespace) -> dict:
-    if args.command == "locate-global":
+    if args.command in ("locate-global", "track-global"):
         from .minimap.global_search import GlobalIndex
         from .tiles import TileRegion
 
         regions = [TileRegion(layer, args.zoom, *map(int, values)) for layer, *values in args.area]
+        if args.command == "track-global":
+            from .minimap.auto_tracking import track_recording
+
+            return track_recording(args.manifest, args.tile_root, regions, args.scale)
         view = Frame.from_image(read_image(args.image)).crop(BoundingBox(*args.region))
         if view.info.size[0] != view.info.size[1]:
             raise ValueError("小地图裁剪区域必须为正方形")

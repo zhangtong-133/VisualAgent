@@ -1,0 +1,145 @@
+"""全局定位和局部追踪切换。只有已确认的位置能进入后续追踪。"""
+
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from math import dist
+from pathlib import Path
+from time import perf_counter_ns
+
+from visual_agent.application.replay.manifest import parse_recording, read_manifest
+from visual_agent.application.replay.report import Hint
+from visual_agent.application.replay.runner import replay_frames
+from visual_agent.capabilities.perception.frame import Frame
+
+from ..tiles import TileRegion
+from .global_search import GlobalFix, GlobalIndex
+from .matching import EdgeMap
+from .tracking import JITTER, MAX_GAP, MAX_SPEED, marker_error
+
+RECHECK = timedelta(seconds=1)
+MIN_LOCAL_SCORE = 0.85
+
+
+@dataclass(frozen=True)
+class TrackHint(Hint):
+    mode: str = "paused"
+    fix: GlobalFix | None = None
+
+
+class AutoTracker:
+    def __init__(self, index: GlobalIndex):
+        self.index = index
+        self.previous: datetime | None = None
+        self.reset()
+
+    def reset(self) -> None:
+        self.anchor: GlobalFix | None = None
+        self.pending: GlobalFix | None = None
+        self.edge: EdgeMap | None = None
+        self.checked_at: datetime | None = None
+
+    def _near(self, a: GlobalFix, b: GlobalFix, elapsed: timedelta) -> bool:
+        # 不同裁剪块的像素原点不同，统一用世界坐标和同一缩放级别的运动上限。
+        limit = (JITTER + MAX_SPEED * elapsed.total_seconds()) * self.index.scale
+        return (a.region.layer == b.region.layer
+                and dist(a.world, b.world) * a.region.scale <= limit)
+
+    def _local(self, view: Frame, elapsed: timedelta) -> GlobalFix | None:
+        anchor = self.anchor
+        if self.edge is None:
+            atlas = self.index.maps[anchor.region].atlas
+            self.edge = EdgeMap(atlas, self.index.side, self.index.scale)
+        match = self.edge.locate(view, anchor.pixel, anchor.rotation_deg)
+        if match.point is None or (match.edge_score or 0) < MIN_LOCAL_SCORE:
+            return None
+        fix = GlobalFix(region=anchor.region, world=anchor.region.to_world(*match.point),
+                        pixel=match.point, rotation_deg=match.rotation_deg)
+        return fix if self._near(fix, anchor, elapsed) else None
+
+    def locate(self, view: Frame) -> TrackHint:
+        now = view.info.captured_at
+        elapsed = now - self.previous if self.previous is not None else timedelta(0)
+        if self.previous is not None and elapsed <= timedelta(0):
+            self.reset()
+            return TrackHint(reason="out_of_order")
+        if elapsed > MAX_GAP:
+            self.reset()
+        self.previous = now
+        if view.info.size != (self.index.side, self.index.side):
+            self.reset()
+            return TrackHint(reason="view_mismatch")
+        if view.info.calibration_id != self.index.calibration_id:
+            self.reset()
+            return TrackHint(reason="calibration_mismatch")
+        if reason := marker_error(view):
+            self.reset()
+            return TrackHint(reason=reason)
+
+        # 局部证据足够时避免遍历全部区域，但周期性复核以限制误锁持续时间。
+        if self.anchor is not None and now - self.checked_at < RECHECK:
+            local = self._local(view, elapsed)
+            if local is not None:
+                self.anchor = local
+                return TrackHint(mode="local", fix=local)
+
+        fix = self.index.search_validated(view)
+        if fix.world is None:
+            self.reset()
+            return TrackHint(mode="global", reason=fix.reason)
+
+        # 首次定位、失而复得或跨层跳变必须由连续两次全局搜索确认。
+        previous = self.anchor or self.pending
+        if previous is None or not self._near(fix, previous, elapsed):
+            self.reset()
+            self.pending = fix
+            return TrackHint(mode="global", reason="confirming")
+
+        if self.anchor is None or fix.region != self.anchor.region:
+            self.edge = None
+        self.anchor = fix
+        self.pending = None
+        self.checked_at = now
+        return TrackHint(mode="global", fix=fix)
+
+
+def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None) -> dict:
+    data = read_manifest(path)
+    config = data.pop("minimap", {})
+    if not isinstance(config, dict):
+        raise ValueError("minimap 必须是标定对象")
+    if scale is None:
+        scale = config.get("scale", 1.0)
+    if type(scale) not in (int, float):
+        raise ValueError("scale 必须是数值")
+    try:
+        scale = float(scale)
+    except OverflowError as error:
+        raise ValueError("scale 超出范围") from error
+    # 忽略单图标注、路线目标和已知起点，保留通用回放的时间、图层标定和尺寸校验。
+    frames = data.get("frames")
+    if isinstance(frames, list):
+        for item in frames:
+            if isinstance(item, dict):
+                for key in ("position", "scene", "expected"):
+                    item.pop(key, None)
+    recording = parse_recording(data, path.parent, templates=False)
+    region = recording.region
+    if region is None or region.width != region.height:
+        raise ValueError("需要正方形小地图 region")
+    index = GlobalIndex(root, regions, region.width, scale, calibration_id=recording.grid.calibration_id)
+    tracker = AutoTracker(index)
+
+    def observe(view: Frame, times: dict[str, int]) -> TrackHint:
+        start = perf_counter_ns()
+        result = tracker.locate(view)
+        times["match"] = perf_counter_ns() - start
+        return result
+
+    report = replay_frames(recording, observe, on_invalid=tracker.reset)
+    for row in report["frames"]:
+        row.setdefault("mode", "paused")
+        row.setdefault("fix", None)
+    report["summary"]["modes"] = dict(Counter(row["mode"] for row in report["frames"]))
+    report["summary"]["located"] = sum(row["fix"] is not None for row in report["frames"])
+    return report
