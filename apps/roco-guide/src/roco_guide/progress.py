@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .follow import RouteFollower
+from .output import write_new
 
 
 def _signature(follower: RouteFollower) -> str:
@@ -23,19 +24,29 @@ def _signature(follower: RouteFollower) -> str:
     return sha256(json.dumps(data, allow_nan=False).encode()).hexdigest()
 
 
+def _initialize(path: Path, key: str) -> None:
+    # 在内存中建好首条记录再原子发布。初始化中断不会留下无法续跑的空库。
+    with closing(sqlite3.connect(":memory:")) as db:
+        with db:
+            db.execute("CREATE TABLE route_progress (id INTEGER PRIMARY KEY CHECK(id=1), "
+                       "version INTEGER, signature TEXT, visited INTEGER, departed INTEGER) STRICT")
+            db.execute("INSERT INTO route_progress VALUES (1, 1, ?, 0, 1)", (key,))
+        try:
+            write_new(path, db.serialize())
+        except FileExistsError:
+            # 另一进程先完成初始化，仍需按已有文件校验签名。
+            pass
+
+
 @contextmanager
 def open_progress(path: Path, follower: RouteFollower) -> Iterator[Callable[[], None]]:
     """恢复一次，随后每个已确认的状态变化独立提交，后续帧异常不会回滚先前进度。"""
     key = _signature(follower)
-    new = not path.exists()
     try:
-        with closing(sqlite3.connect(path)) as db:
-            if new:
-                with db:
-                    db.execute("BEGIN IMMEDIATE")
-                    db.execute("CREATE TABLE route_progress (id INTEGER PRIMARY KEY CHECK(id=1), "
-                               "version INTEGER, signature TEXT, visited INTEGER, departed INTEGER) STRICT")
-                    db.execute("INSERT INTO route_progress VALUES (1, 1, ?, 0, 1)", (key,))
+        if not path.exists():
+            _initialize(path, key)
+        # 文件在发布后被删除时直接报错，禁止 SQLite 隐式重建空库。
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db:
             row = db.execute("SELECT version, signature, visited, departed FROM route_progress WHERE id=1").fetchone()
             if row is None or row[0] != 1 or row[3] not in (0, 1):
                 raise ValueError("路线进度格式或版本无效")

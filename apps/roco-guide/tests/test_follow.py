@@ -3,6 +3,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from roco_guide.follow import RouteFollower
 from roco_guide.progress import open_progress
@@ -85,6 +86,27 @@ class FollowTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(follower.update((0, 0), "G").visited, 1)
         self.assertEqual(self.reach(follower, (1, 0)).status, "complete")
+
+    def test_interrupted_initialization_can_retry_without_empty_file(self):
+        follower = RouteFollower(self.route((0, 0, "G")))
+        with patch("roco_guide.progress.write_new", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt), open_progress(self.path, follower):
+                self.fail()
+        self.assertFalse(self.path.exists())
+        with open_progress(self.path, follower):
+            self.assertEqual(follower.visited, 0)
+
+    def test_first_writer_wins_initialization_race(self):
+        first = RouteFollower(self.route((0, 0, "G")))
+        second = RouteFollower(self.route((5, 0, "G")))
+        with open_progress(self.path, first) as save:
+            self.reach(first, (0, 0))
+            save()
+        with patch.object(Path, "exists", return_value=False):
+            with self.assertRaisesRegex(ValueError, "不一致"), open_progress(self.path, second):
+                self.fail()
+        with open_progress(self.path, first):
+            self.assertEqual(first.visited, 1)
 
     def test_resume_duplicate_before_and_after_departure(self):
         route = self.route((0, 0, "G"), (0, 0, "G"))
