@@ -9,7 +9,9 @@ from tkinter import filedialog, messagebox
 from .calibration import Calibration
 from .calibration_window import CalibrationWindow
 from .inputs import load_tracking_input
+from .preview_window import PreviewWindow
 from .profile import PATHS, Profile
+from .resources import MAX_TILES
 from .resource_window import ResourceWindow
 from .routes import load_route
 from .tiles import TileRegion
@@ -91,6 +93,7 @@ class Studio:
         heading.pack(fill="x")
         label(heading, "地图样区", 17, WHITE, True).pack(side="left")
         small_button(heading, "地图资源", self.manage_resources).pack(side="right")
+        small_button(heading, "地图预览", self.preview).pack(side="right", padx=6)
         self.numbers(right, [("缩放级别", self.zoom), ("到达半径", self.radius), ("偏航阈值", self.corridor)])
         self.values = [tk.StringVar(root, v) for v in ("G", "0", "0", "2", "2")]
         self.area_baseline = self.area_fields()
@@ -268,6 +271,38 @@ class Studio:
             raise ValueError("样区输入尚未应用，请先点击“添加”或“修改”。")
         return tuple(TileRegion(layer, int(self.zoom.get()), *coords) for layer, *coords in self.areas)
 
+    def tile_directory(self):
+        if not self.paths["tiles"].get().strip():
+            self.browse("tiles")
+        return self.input_path("tiles")
+
+    def preview(self):
+        if self.busy:
+            return
+        try:
+            areas = self.regions()
+            selected = self.listing.curselection()
+            area = areas[selected[0] if selected else 0] if areas else TileRegion("G", int(self.zoom.get()), 0, 0, 1, 1)
+            if area.layer not in {"G", "B1", "B2"}:
+                raise ValueError("地图预览仅支持 BWIKI S3 的 G、B1、B2 图层。")
+            directory = self.tile_directory()
+            if not directory:
+                return
+            window = PreviewWindow(self.root, self.pool, directory, area)
+            self.root.wait_window(window)
+            region = window.result
+            if not region:
+                return
+            if region in areas:
+                raise ValueError("该样区已经存在。")
+            if sum(r.columns * r.rows for r in (*areas, region)) > MAX_TILES:
+                raise ValueError(f"添加后将超过 {MAX_TILES} 块瓦片，请缩小选区。")
+            self.areas.append((region.layer, region.left, region.top, region.columns, region.rows))
+            self.show_areas()
+            self.notice.configure(text="已添加框选样区，请保存导航配置。", fg=MINT)
+        except (OSError, ValueError) as exc:
+            self.notice.configure(text=str(exc), fg=GOLD)
+
     def manage_resources(self):
         if self.busy:
             return
@@ -275,9 +310,7 @@ class Studio:
             areas = self.regions()
             if not areas:
                 raise ValueError("请先添加地图样区。")
-            if not self.input_path("tiles"):
-                self.browse("tiles")
-            root = self.input_path("tiles")
+            root = self.tile_directory()
             if not root:
                 return
         except (ValueError, OSError) as exc:
