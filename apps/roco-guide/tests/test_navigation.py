@@ -36,6 +36,8 @@ class NavigationTests(unittest.TestCase):
         data = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
         self.assertEqual(data["areas"][0]["nodes"], [[0, 236, 4], [2, 216, 4]])
         self.assertEqual(data["areas"][1]["nodes"], [[3, 216, 4]])
+        self.assertEqual(data["areas"][1]["origin"], [256, 0])
+        self.assertEqual(data["areas"][1]["size"], [256, 256])
         self.assertEqual(data["targets"]["3"][0], layer)
         first, lost = data["frames"]
         self.assertEqual((first["visited"], first["pixel"]), (3, [216, 4]))

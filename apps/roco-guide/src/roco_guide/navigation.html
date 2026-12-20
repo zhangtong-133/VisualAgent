@@ -86,6 +86,14 @@ function marker(x,y,r,fill,stroke){
   ctx.strokeStyle=stroke;
   ctx.stroke();
 }
+// 同一缩放级别下重叠样区只需平移像素原点。跨层或落在图外时隐藏位置。
+function project(f,area){
+  const src=areas[f.area], dst=areas[area];
+  if(!f.pixel || src.layer!==dst.layer) return null;
+  if(area===f.area) return f.pixel;
+  const [x,y]=f.pixel.map((v,i)=>v+dst.origin[i]-src.origin[i]);
+  return x>=0 && y>=0 && x<dst.size[0] && y<dst.size[1]?[x,y]:null;
+}
 function draw(area,f){
   ctx.drawImage(image,0,0);
   const nodes = new Map(areas[area].nodes.map(([i,x,y])=>[i,[x,y]]));
@@ -106,17 +114,22 @@ function draw(area,f){
     ctx.lineWidth=2;
     ctx.stroke();
   }
-  for(const [i,[x,y]] of nodes){
-    marker(x/unit,y/unit,5,i<f.visited?"#65e6b0":"#f1f6ff","#102033");
+  // 闭环和重复点可能共用坐标，先画待访问点，避免覆盖已经到达的标记。
+  for(const visited of [false,true]){
+    for(const [i,[x,y]] of nodes){
+      if((i<f.visited)===visited) marker(x/unit,y/unit,5,visited?"#65e6b0":"#f1f6ff","#102033");
+    }
   }
   // 只回溯本次连续定位，不跨越失联或换图，避免将传送绘制成行走轨迹。
-  if(f.area===area && f.pixel){
+  const current=project(f,area);
+  if(current){
     ctx.beginPath();
-    ctx.moveTo(f.pixel[0]/unit,f.pixel[1]/unit);
+    ctx.moveTo(current[0]/unit,current[1]/unit);
     for(let i=index-1;i>=Math.max(0,index-30);i--){
       const prev=frames[i];
-      if(!prev.pixel || prev.area!==area) break;
-      ctx.lineTo(prev.pixel[0]/unit,prev.pixel[1]/unit);
+      const point=project(prev,area);
+      if(!point || prev.area!==f.area) break;
+      ctx.lineTo(point[0]/unit,point[1]/unit);
     }
     ctx.strokeStyle="#62cfff";
     ctx.lineWidth=3;
@@ -126,8 +139,8 @@ function draw(area,f){
     const [x,y]=nodes.get(f.next);
     marker(x/unit,y/unit,14,"#ffd05266","#ffd052");
   }
-  if(f.area===area && f.pixel){
-    const [x,y]=f.pixel;
+  if(current){
+    const [x,y]=current;
     marker(x/unit,y/unit,10,"#0b3148","white");
     marker(x/unit,y/unit,6,"#62cfff","#0b3148");
   }
@@ -146,7 +159,7 @@ function show(n){
   $("bar").value=f.visited;
   text("visited",f.visited+" / "+total);
   text("left","剩余 "+(total-f.visited)+" 个目标");
-  text("position",f.world?coords([areas[f.area].layer,...f.world]):"—");
+  text("position",f.world?coords([areas[f.area].layer,...f.world])+(project(f,area)?"":"（图外）"):"—");
   text("target",f.next===null?"—":"#"+f.next+"  "+(targets[f.next]?coords(targets[f.next]):"缺失"));
   for(const field of ["distance","deviation"]) text(field,f[field]?.toFixed(2)??"—");
   $("seek").value=index;

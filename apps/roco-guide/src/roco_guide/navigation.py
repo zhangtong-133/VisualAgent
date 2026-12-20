@@ -27,6 +27,8 @@ def _area(root: Path, region: TileRegion, follower: RouteFollower) -> dict:
             nodes.append([order, *pixel])
     return {
         "layer": region.layer,
+        "origin": region.to_pixel(0, 0),
+        "size": [image.shape[1], image.shape[0]],
         "label": f"{region.layer} · ({region.left}, {region.top})",
         "image": b64encode(encoded).decode("ascii"),
         "nodes": nodes,
