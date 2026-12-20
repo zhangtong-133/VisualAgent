@@ -8,12 +8,10 @@ from visual_agent.application.replay.manifest import Recording
 
 from .follow import RouteFollower
 from .live import LiveRun, Screen, Snapshot
-from .live_map import BLUE, GOLD, INK, MINT, WHITE, LiveMap
+from .live_map import LiveMap
 from .minimap.global_search import GlobalIndex
+from .widgets import BLUE, GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label
 
-PANEL = "#142735"
-MUTED = "#9bb3c4"
-LINE = "#294252"
 STATUS = {"complete": "路线完成", "blocked": "路线节点缺失", "paused": "等待定位",
           "waiting_layer": "等待切层", "waiting_departure": "等待离开", "confirming": "到达确认中",
           "reached": "已到达", "off_route": "偏离路线", "following": "路线跟随中"}
@@ -21,17 +19,6 @@ REASONS = {"stale_frame": "画面过期", "no_new_frame": "等待新画面", "im
            "confirming": "位置确认中", "ambiguous_player": "角色标记不唯一", "player_not_found": "未发现角色",
            "view_mismatch": "画面区域不符", "calibration_mismatch": "标定不符", "future_frame": "采集时间异常",
            "out_of_order": "帧时间倒退", "ambiguous_regions": "样区匹配不唯一"}
-
-
-def label(parent, text="", size=14, color=WHITE, bold=False):
-    return tk.Label(parent, text=text, fg=color, bg=parent["bg"], anchor="w", bd=0,
-                    font=("Microsoft YaHei UI", -size, "bold" if bold else "normal"))
-
-
-def button(parent, text, command, primary=False):
-    return tk.Button(parent, text=text, command=command, font=("Microsoft YaHei UI", -15, "bold"),
-                     width=10, pady=8, relief="flat", cursor="hand2", bg=MINT if primary else LINE,
-                     fg=INK if primary else WHITE, disabledforeground=MUTED, activebackground=BLUE)
 
 
 class NavigationWindow:

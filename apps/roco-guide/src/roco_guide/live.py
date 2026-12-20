@@ -13,16 +13,10 @@ from visual_agent.capabilities.perception.models import BoundingBox
 
 from .capture import screen_frames, simulated_frames
 from .follow import RouteFollower
+from .inputs import Screen, load_tracking_input
 from .minimap.global_search import GlobalIndex
 from .session import NavigationSession, NavigationUpdate
 from .tiles import TileRegion
-
-
-@dataclass(frozen=True)
-class Screen:
-    region: BoundingBox
-    size: tuple[int, int]
-    calibration_id: str
 
 
 @dataclass(frozen=True)
@@ -142,8 +136,6 @@ def launch(args, regions: list[TileRegion], name: str, follower: RouteFollower) 
         scale = args.scale if args.scale is not None else 1.0
         calibration = args.calibration_id
     else:
-        from .minimap.auto_tracking import load_tracking_input
-
         if any(v is not None for v in (args.region, args.source_size, args.calibration_id)):
             raise ValueError("模拟输入使用清单中的标定，不能覆盖屏幕参数")
         source, scale = load_tracking_input(args.manifest, args.scale)

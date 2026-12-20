@@ -7,11 +7,12 @@ from tkinter import filedialog, messagebox
 
 from .calibration import Calibration
 from .calibration_window import CalibrationWindow
-from .minimap.auto_tracking import load_tracking_input
+from .inputs import load_tracking_input
 from .profile import PATHS, Profile
 from .routes import load_route
 from .tiles import TileRegion
-from .window import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, NavigationWindow, button, label
+from .widgets import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label
+from .window import NavigationWindow
 
 TITLES = dict(route="路线文件", points="点位库", tiles="瓦片目录", manifest="模拟清单",
               calibration="标定文件", progress="进度文件")

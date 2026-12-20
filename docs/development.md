@@ -4,7 +4,7 @@
 
 ## 洛克王国世界路线助手
 
-应用阶段独立于通用框架版本。地图、点位、路线和标定由 [roco-guide](../apps/roco-guide/src/roco_guide/) 管理。
+应用阶段独立于通用框架版本。地图、点位、路线和标定由 [roco-guide](../apps/roco-guide/README.md) 管理。
 
 | 阶段 | 状态 | 交付与验收 |
 | --- | --- | --- |

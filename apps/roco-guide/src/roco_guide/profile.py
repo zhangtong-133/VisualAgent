@@ -6,11 +6,11 @@ from pathlib import Path
 
 from visual_agent.application.replay.manifest import read_manifest
 
-from .calibration import Calibration, save_config
+from .calibration import Calibration
 from .follow import RouteFollower
-from .live import Screen
-from .minimap.auto_tracking import load_tracking_input
+from .inputs import Screen, load_tracking_input
 from .minimap.global_search import GlobalIndex
+from .output import save_config
 from .resources import MAX_TILES
 from .routes import load_route
 from .tiles import TileRegion

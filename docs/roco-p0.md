@@ -95,11 +95,7 @@ with NavigationSession(index, follower=follower, progress_path=path) as session:
 
 ### 路线配置与小地图标定
 
-在安装应用的 Python 环境运行 `roco-guide studio`，或用 `studio --profile 文件.json` 打开已保存的配置。窗口需要 Tcl/Tk。
-
-1. 选择路线 JSON 和本地瓦片目录。只有 LKMapTools 路线需要同版点位库。按地图缩放级别填写样区图层、起始瓦片 X/Y、列数和行数，点“添加”。选中已有行后可修改或移除。
-2. 模拟模式选择 `minimap.json`，标定留空时使用清单参数。点“框选标定”可在第一帧上拖动正方形，按原图像素微调，核对圆心和比例后保存。独立标定可运行 `roco-guide calibrate --image 完整截图.png`。标定文件只保存原图尺寸、区域和比例，比例需自行指定。
-3. 保存或另存导航配置，点“打开导航”再点“开始导航”。关闭导航返回配置。配置引用的路线、标定和瓦片需一并保留。进度文件可留空，切换路线或输入模式后请分别指定。
+参见[路线助手使用说明](../apps/roco-guide/README.md#配置和标定)。
 
 ### 实时导航窗口
 

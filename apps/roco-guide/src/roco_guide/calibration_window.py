@@ -4,18 +4,11 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-import cv2
-
 from visual_agent.capabilities.perception.models import BoundingBox
 from visual_agent.capabilities.perception.sources import read_image
 
 from .calibration import Calibration, Viewport
-from .window import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label
-
-
-def _photo(canvas, image, width, height):
-    resized = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
-    return tk.PhotoImage(master=canvas, data=cv2.imencode(".ppm", resized)[1].tobytes(), format="PPM")
+from .widgets import GOLD, INK, LINE, MINT, MUTED, PANEL, WHITE, button, label, photo
 
 
 class CalibrationWindow:
@@ -96,7 +89,7 @@ class CalibrationWindow:
             return
         self.view = Viewport.fit(self.image.shape[1::-1], w, h)
         box = self.view.rect
-        self.photo = _photo(self.canvas, self.image, box.width, box.height)
+        self.photo = photo(self.canvas, self.image, box.width, box.height)
         self.canvas.create_image(box.x, box.y, anchor="nw", image=self.photo)
         self.refresh()
 
@@ -144,7 +137,7 @@ class CalibrationWindow:
         self.canvas.create_rectangle(x, y, x + sx * box.width, y + sy * box.height,
                                      outline=MINT, width=2, tags="selection")
         crop = self.image[box.y:box.y + box.height, box.x:box.x + box.width]
-        self.detail = _photo(self.preview, crop, 208, 208)
+        self.detail = photo(self.preview, crop, 208, 208)
         self.preview.create_image(0, 0, anchor="nw", image=self.detail)
         self.preview.create_oval(1, 1, 207, 207, outline=MINT, width=2)
         self.preview.create_line(95, 104, 113, 104, fill=GOLD)

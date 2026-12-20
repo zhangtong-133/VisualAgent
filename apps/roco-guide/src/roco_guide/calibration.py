@@ -1,34 +1,13 @@
 """标定使用原图像素。窗口缩放只影响鼠标与画布之间的换算。"""
 
-import json
-import os
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from visual_agent.application.replay.manifest import read_manifest
 from visual_agent.capabilities.perception.models import BoundingBox
 
-from .output import write_new
-
-
-def save_config(path: Path, data: dict) -> None:
-    """新建时不覆盖，更新时只允许同类配置，避免将路线或清单改写成配置。"""
-    payload = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
-    if not path.exists():
-        write_new(path, payload)
-        return
-    if read_manifest(path).get("format") != data["format"]:
-        raise ValueError("已有文件不是同类配置，请另选文件名")
-    stream = NamedTemporaryFile(dir=path.parent, delete=False)
-    temp = Path(stream.name)
-    try:
-        with stream:
-            stream.write(payload)
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+from .output import save_config
 
 
 @dataclass(frozen=True)

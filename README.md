@@ -4,7 +4,7 @@
 
 [架构与模块索引](docs/visual-agent-architecture-v1.0.md) · [开发计划与验收](docs/development.md)
 
-独立应用 [洛克王国世界路线助手](apps/roco-guide/) 支持瓦片拼接、路线导入与预览、离线定位、路线进度判断和录像抽帧。参见[地图资源与复测](docs/roco-p0.md)和[实机录制清单](docs/roco-capture.md)。
+独立应用 [洛克王国世界路线助手](apps/roco-guide/README.md) 支持瓦片拼接、路线导入与预览、离线定位、路线进度判断和录像抽帧。参见[地图资源与复测](docs/roco-p0.md)和[实机录制清单](docs/roco-capture.md)。
 
 ## 本地运行
 

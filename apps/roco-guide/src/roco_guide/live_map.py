@@ -3,17 +3,10 @@
 import tkinter as tk
 from collections import deque
 
-import cv2
-
 from .follow import RouteFollower
 from .minimap.global_search import GlobalFix, GlobalIndex
 from .navigation import visible_nodes
-
-INK = "#091720"
-MINT = "#54e1bb"
-GOLD = "#ffce56"
-BLUE = "#53caff"
-WHITE = "#f1f6fc"
+from .widgets import BLUE, GOLD, INK, MINT, WHITE, photo
 
 
 class LiveMap(tk.Canvas):
@@ -63,8 +56,7 @@ class LiveMap(tk.Canvas):
             h, w = image.shape[:2]
             scale = min(width / w, height / h)
             size = max(1, round(w * scale)), max(1, round(h * scale))
-            resized = cv2.resize(image, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-            self.photo = tk.PhotoImage(master=self, data=cv2.imencode(".ppm", resized)[1].tobytes(), format="PPM")
+            self.photo = photo(self, image, *size)
             self.delete("all")
             self.left, self.top = (width - size[0]) // 2, (height - size[1]) // 2
             self.create_image(self.left, self.top, image=self.photo, anchor="nw")
