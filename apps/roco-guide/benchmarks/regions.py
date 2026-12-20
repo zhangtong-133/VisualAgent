@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,7 +27,30 @@ REGIONS = {
 }
 
 
-def run(root: Path, output: Path, download: bool) -> None:
+def fingerprint(directory: Path) -> str:
+    """包括底图、模拟画面和标注，防止改动输入后仍把分数当成算法提升。"""
+    digest = hashlib.sha256()
+    for path in sorted(directory.iterdir()):
+        digest.update(path.name.encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def regressions(report: dict, scores: dict[str, str]) -> list[str]:
+    # + 正确定位，- 未输出，. 正确暂停。逐帧比较，不让新增成功掩盖旧成功丢失。
+    actual = {f"{r['start']}/{r['method']}": r["frames"] for r in report["runs"] if r["status"] == "ok"}
+    if actual.keys() != scores.keys():
+        raise ValueError("参与对照的算法或起点条件与基线不一致")
+    allowed = {"+": {"correct"}, "-": {"correct", "missed"}, ".": {"withheld"}}
+    failures = []
+    for key, expected in scores.items():
+        for index, (code, frame) in enumerate(zip(expected, actual[key], strict=True)):
+            if frame["position_verdict"] not in allowed[code]:
+                failures.append(f"{key} 第 {index} 帧 {code} → {frame['position_verdict']}")
+    return failures
+
+
+def run(root: Path, output: Path, download: bool, check_baseline: bool = False) -> None:
     regions = {name: TileRegion(layer, 8, x, y, 2, 2) for name, (layer, x, y) in REGIONS.items()}
     if output.exists():
         raise FileExistsError(output)
@@ -34,6 +58,10 @@ def run(root: Path, output: Path, download: bool) -> None:
         status = cache_tiles(root, region, download=download)
         if not status["ready"]:
             raise ValueError(f"{name} 缓存不完整，{status}")
+    baseline = None
+    if check_baseline:
+        baseline = json.loads(Path(__file__).with_name("baseline-v051.json").read_text(encoding="utf-8"))
+    failures = []
     output.mkdir(parents=True)
     with (output / "summary.csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
@@ -43,9 +71,16 @@ def run(root: Path, output: Path, download: bool) -> None:
             atlas = output / f"{name}.png"
             render_map(root, region, atlas)
             for scale in (0.75, 1.0, 1.25):
+                case = f"{name}-{scale}"
                 with TemporaryDirectory() as temp:
                     manifest = write_demo(Path(temp), scale=scale, reference=atlas)
+                    if baseline is not None:
+                        expected = baseline.pop(case)
+                        if fingerprint(Path(temp)) != expected["sha256"]:
+                            raise ValueError(f"{case} 输入与 0.5.1 基线不一致，请检查地图和样本生成环境")
                     report = compare(manifest, details=True)
+                    if baseline is not None:
+                        failures.extend(f"{case} {msg}" for msg in regressions(report, expected["scores"]))
                 path = output / f"{name}-{scale}.json"
                 path.write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
                 for trial in report["runs"]:
@@ -59,6 +94,12 @@ def run(root: Path, output: Path, download: bool) -> None:
                                      score["false_positives"], score["error_px"]["p95"]])
             stream.flush()
             print(f"{name} 完成", flush=True)
+    if baseline:
+        raise ValueError(f"遗漏基线样区 {list(baseline)}")
+    if failures:
+        raise SystemExit("\n".join(failures))
+    if check_baseline:
+        print("0.5.1 基线逐帧检查通过")
 
 
 if __name__ == "__main__":
@@ -66,5 +107,6 @@ if __name__ == "__main__":
     parser.add_argument("--tile-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--download", action="store_true", help="从 BWIKI 补齐缺块")
+    parser.add_argument("--check-baseline", action="store_true", help="校验固定输入及 0.5.1 逐帧结果")
     args = parser.parse_args()
-    run(args.tile_root, args.output, args.download)
+    run(args.tile_root, args.output, args.download, args.check_baseline)
