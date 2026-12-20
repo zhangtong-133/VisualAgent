@@ -1,4 +1,6 @@
 import unittest
+from concurrent.futures import CancelledError
+from threading import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,6 +30,20 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(viewport(TileRegion("B1", 8, 0, 0, 1, 1)), self.view)
         edge = viewport(TileRegion("G", 8, 2**31 - 1, 0, 1, 1))
         self.assertEqual(selection(edge, (999, 0), (999, 0)).left, 2**31 - 1)
+
+    def test_pan_clamps_partial_step_at_both_edges(self):
+        v = TileRegion("G", 8, 2**31 - 9, 2 - 2**31, 8, 6)
+        edge = viewport(v, 4, -3)
+        self.assertEqual((edge.left + 7, edge.top), (2**31 - 1, 1 - 2**31))
+
+    def test_render_cancels_and_rejects_file_as_directory(self):
+        cancel = Event()
+        cancel.set()
+        with TemporaryDirectory() as folder:
+            with self.assertRaises(CancelledError):
+                render(Path(folder), self.view, cancel)
+            with self.assertRaises(ValueError):
+                render(Path(__file__), self.view)
 
     def test_render_cached_missing_and_invalid_in_row_order(self):
         with TemporaryDirectory() as directory:

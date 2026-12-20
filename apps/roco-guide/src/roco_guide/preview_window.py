@@ -1,11 +1,12 @@
 """离线地图预览与选区操作。下载仍由资源窗口逐项检查并确认。"""
 
 import tkinter as tk
+from dataclasses import replace
+from threading import Event
 from tkinter import ttk
 
 from .map_preview import CELL, COLUMNS, ROWS, render, selection, viewport
 from .resource_window import ResourceWindow
-from .tiles import TileRegion
 from .widgets import GOLD, INK, LINE, MINT, MUTED, WHITE, button, label, photo
 
 
@@ -21,6 +22,8 @@ class PreviewWindow(tk.Toplevel):
         self.restore = None
         self.result = self.selected = self.anchor = None
         self.task = None
+        self.cancel = Event()
+        self.timer = None
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.canvas = tk.Canvas(self, width=COLUMNS * CELL, height=ROWS * CELL,
                                 bg=INK, highlightthickness=0, cursor="crosshair")
@@ -55,6 +58,9 @@ class PreviewWindow(tk.Toplevel):
         self.load()
 
     def close(self):
+        self.cancel.set()
+        if self.timer is not None:
+            self.after_cancel(self.timer)
         if self.task:
             self.task.cancel()
         self.destroy()
@@ -68,14 +74,7 @@ class PreviewWindow(tk.Toplevel):
     def move(self, dx, dy):
         if self.task:
             return
-        v = self.view
-        try:
-            if v.left + dx + COLUMNS > 2**31 or v.top + dy + ROWS > 2**31:
-                raise ValueError("已到瓦片坐标边界")
-            self.view = TileRegion(self.layers.get(), v.zoom, v.left + dx, v.top + dy, COLUMNS, ROWS)
-        except ValueError as exc:
-            self.info.configure(text=str(exc), fg=GOLD)
-            return
+        self.view = replace(viewport(self.view, dx, dy), layer=self.layers.get())
         self.restore = None
         self.load()
 
@@ -84,13 +83,14 @@ class PreviewWindow(tk.Toplevel):
         self.canvas.delete("all")
         self.layers.configure(state="disabled")
         self.info.configure(text="读取本地地图…", fg=MUTED)
-        self.task = self.pool.submit(render, self.directory, self.view)
-        self.after(40, self.poll)
+        self.task = self.pool.submit(render, self.directory, self.view, self.cancel)
+        self.timer = self.after(40, self.poll)
 
     def poll(self):
         if not self.task.done():
-            self.after(40, self.poll)
+            self.timer = self.after(40, self.poll)
             return
+        self.timer = None
         task, self.task = self.task, None
         self.layers.configure(state="readonly")
         try:
