@@ -30,6 +30,10 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--region", type=int, nargs=4, required=True, metavar=("X", "Y", "W", "H"))
     track = commands.add_parser("track-global", allow_abbrev=False, help="回放小地图并自动切换全局搜索与局部追踪")
     track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
+    track.add_argument("--route", type=Path, help="按顺序跟随原始路线 JSON")
+    track.add_argument("--points", type=Path, help="LKMapTools 同版点位库")
+    track.add_argument("--radius", type=float, help="到达半径，默认 2 个世界单位")
+    track.add_argument("--corridor", type=float, help="偏航距离，默认 12 个世界单位")
     for command in (search, track):
         command.add_argument("--tile-root", type=Path, required=True)
         command.add_argument("--zoom", type=int, required=True)
@@ -171,9 +175,17 @@ def _run(args: argparse.Namespace) -> dict:
 
         regions = [TileRegion(layer, args.zoom, *map(int, values)) for layer, *values in args.area]
         if args.command == "track-global":
+            from .follow import RouteFollower
             from .minimap.auto_tracking import track_recording
+            from .routes import load_route
 
-            return track_recording(args.manifest, args.tile_root, regions, args.scale)
+            follower = None
+            if args.route:
+                options = {key: vars(args)[key] for key in ("radius", "corridor") if vars(args)[key] is not None}
+                follower = RouteFollower(load_route(args.route, args.points), **options)
+            elif any(value is not None for value in (args.points, args.radius, args.corridor)):
+                raise ValueError("--points、--radius 和 --corridor 需要同时指定 --route")
+            return track_recording(args.manifest, args.tile_root, regions, args.scale, follower=follower)
         view = Frame.from_image(read_image(args.image)).crop(BoundingBox(*args.region))
         if view.info.size[0] != view.info.size[1]:
             raise ValueError("小地图裁剪区域必须为正方形")

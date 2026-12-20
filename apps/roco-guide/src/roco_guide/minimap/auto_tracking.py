@@ -1,7 +1,7 @@
 """全局定位和局部追踪切换。只有已确认的位置能进入后续追踪。"""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from math import dist
 from pathlib import Path
@@ -12,6 +12,7 @@ from visual_agent.application.replay.report import Hint
 from visual_agent.application.replay.runner import replay_frames
 from visual_agent.capabilities.perception.frame import Frame
 
+from ..follow import RouteFollower
 from ..tiles import TileRegion
 from .global_search import GlobalFix, GlobalIndex
 from .matching import EdgeMap
@@ -108,7 +109,8 @@ class AutoTracker:
         return TrackHint(mode="global", fix=fix)
 
 
-def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None) -> dict:
+def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None,
+                    *, follower: RouteFollower | None = None) -> dict:
     data = read_manifest(path)
     config = data.pop("minimap", {})
     if not isinstance(config, dict):
@@ -145,6 +147,13 @@ def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: fl
     for row in report["frames"]:
         row.setdefault("mode", "paused")
         row.setdefault("fix", None)
+        if follower is not None:
+            # 包括被回放器提前拒绝的帧，防止隔着无效帧累计到达确认。
+            fix = row["fix"]
+            progress = follower.update(fix["world"], fix["region"]["layer"]) if fix else follower.update(None, None)
+            row["progress"] = asdict(progress)
+    if follower is not None:
+        report["summary"]["progress"] = report["frames"][-1]["progress"]
     report["summary"]["modes"] = dict(Counter(row["mode"] for row in report["frames"]))
     report["summary"]["located"] = sum(row["fix"] is not None for row in report["frames"])
     return report

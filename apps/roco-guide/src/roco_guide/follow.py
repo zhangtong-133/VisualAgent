@@ -1,0 +1,115 @@
+"""按访问顺序跟随世界坐标路线，不推断两点之间的可通行性。"""
+
+from dataclasses import dataclass
+from math import dist, isfinite
+
+from .route_model import BreakReason, Point, Route
+
+type XY = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Progress:
+    status: str
+    visited: int
+    total: int
+    next_order: int | None = None
+    reached_order: int | None = None
+    target: Point | None = None
+    distance: float | None = None
+    deviation: float | None = None
+    offset: XY | None = None
+    reason: str | None = None
+
+
+def _deviation(position: XY, start: XY, end: XY) -> float:
+    """投影限制在当前线段内，走过终点后不能继续按延长线计算。"""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = dist(start, end)
+    if not length:
+        return dist(position, end)
+    ux, uy = dx / length, dy / length
+    along = (position[0] - start[0]) * ux + (position[1] - start[1]) * uy
+    along = max(0, min(along, length))
+    return dist(position, (start[0] + along * ux, start[1] + along * uy))
+
+
+class RouteFollower:
+    def __init__(self, route: Route, *, radius: float = 2.0, corridor: float = 12.0):
+        if not 0 < radius < corridor or not isfinite(corridor):
+            raise ValueError("到达半径必须为正且小于有限的偏航阈值")
+        self.radius = radius
+        self.corridor = corridor
+        self.points = {n.order: n.point for segment in route.segments for n in segment.nodes}
+        self.gaps = {b.order: b.reason for b in route.breaks if b.reason != BreakReason.LAYER_CHANGE}
+        # 断点占用原序号。闭环单圈还需最后返回起点，不复制整条路线。
+        self.count = route.summary["nodes"]
+        self.total = self.count + int(route.can_close)
+        self.visited = 0
+        self.inside = False
+        self.departed = True
+
+    def _arrival_radius(self, order: int, target: Point) -> float:
+        # 相邻采集点可能小于默认半径。两个到达圆之间留出间隔，避免驻足时误计两次。
+        radius = self.radius
+        for neighbour in (order - 1, order + 1):
+            if self.total > self.count:
+                neighbour %= self.count
+            point = self.points.get(neighbour)
+            if point and point.layer == target.layer:
+                spacing = dist((point.x, point.y), (target.x, target.y))
+                if spacing > 0:
+                    radius = min(radius, spacing * 0.45)
+        return radius
+
+    def update(self, position: XY | None, layer: str | None) -> Progress:
+        if self.visited == self.total:
+            return Progress("complete", self.visited, self.total)
+        order = self.visited % self.count
+        if order in self.gaps:
+            return Progress("blocked", self.visited, self.total, order, reason=self.gaps[order].value)
+        target = self.points[order]
+        previous = self.points.get(self.visited - 1)
+        if position is None or not all(map(isfinite, position)):
+            self.inside = False
+            return Progress("paused", self.visited, self.total, order, reason="no_fix")
+        if layer != target.layer:
+            self.inside = False
+            return Progress("waiting_layer", self.visited, self.total, order, target=target)
+
+        end = target.x, target.y
+        distance = dist(position, end)
+        if not isfinite(distance):
+            raise ValueError("路线距离超出范围")
+        deviation = None
+        if previous and previous.layer == layer:
+            start = previous.x, previous.y
+            deviation = _deviation(position, start, end)
+            if not self.departed:
+                self.departed = dist(position, start) > self.radius
+                if not self.departed:
+                    return Progress("waiting_departure", self.visited, self.total, order,
+                                    target=target, distance=distance)
+        if distance <= self._arrival_radius(order, target):
+            # 每一帧最多确认一个目标。交叉路口也只检查当前序号，不搜索最近的后续节点。
+            if not self.inside:
+                self.inside = True
+                return Progress("confirming", self.visited, self.total, order, target=target, distance=distance)
+            self.inside = False
+            self.visited += 1
+            if self.visited == self.total:
+                return Progress("complete", self.visited, self.total, reached_order=order)
+            next_order = self.visited % self.count
+            following = self.points.get(next_order)
+            # 同坐标的连续访问需要离开后重返，跨层同坐标则由图层区分。
+            self.departed = (following is None or following.layer != layer
+                             or end != (following.x, following.y))
+            return Progress("reached", self.visited, self.total, next_order, reached_order=order)
+
+        self.inside = False
+        if deviation is not None and deviation > self.corridor:
+            return Progress("off_route", self.visited, self.total, order, target=target,
+                            distance=distance, deviation=deviation)
+        offset = end[0] - position[0], end[1] - position[1]
+        return Progress("following", self.visited, self.total, order, target=target,
+                        distance=distance, deviation=deviation, offset=offset)

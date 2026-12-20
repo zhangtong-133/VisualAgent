@@ -12,6 +12,8 @@ import numpy as np
 from global_search import NEW, OUTSIDE, REGIONS
 
 from roco_guide.minimap.auto_tracking import track_recording
+from roco_guide.follow import RouteFollower
+from roco_guide.routes import load_route
 from roco_guide.minimap.demo import REGION, _scene
 from roco_guide.render import stitch
 from roco_guide.tiles import TileRegion
@@ -46,13 +48,23 @@ def run(root: Path, output: Path, scale: float) -> None:
     data = dict(map="grid.txt", calibration_id="s3", source_size=[960, 540], region=REGION,
                 max_frame_age_ms=200, frames=frames, minimap={"scale": scale})
     manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    report = track_recording(manifest, root, indexed, None)
+    # 固定检查点与位置评分分开。0.75 倍的 B1 段未锁定时不得跳到后续节点。
+    route = output / "route.json"
+    nodes = []
+    stops = ("town", "west", "lower", "cave2", "lake", "town")
+    for name in stops:
+        area = areas[name]
+        x, y = area.to_world(186, 217.5)
+        nodes.append(dict(x=x, y=y, layer=area.layer))
+    route.write_text(json.dumps(dict(name="switching", nodes=nodes), indent=2), encoding="utf-8")
+    report = track_recording(manifest, root, indexed, None, follower=RouteFollower(load_route(route)))
     (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     scores = Counter()
     located = set()
     with (output / "results.csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["index", "area", "event", "mode", "reason", "verdict", "error_px"])
+        writer.writerow(["index", "area", "event", "mode", "reason", "verdict", "error_px",
+                         "status", "visited", "next_order", "reached_order"])
         for (name, event, point), row in zip(labels, report["frames"], strict=True):
             fix = row["fix"]
             error = None
@@ -67,8 +79,18 @@ def run(root: Path, output: Path, scale: float) -> None:
             scores[verdict] += 1
             if verdict == "correct":
                 located.add(name)
-            writer.writerow([row["index"], name, event, row["mode"], row["reason"], verdict, error])
+            progress = row["progress"]
+            writer.writerow([row["index"], name, event, row["mode"], row["reason"], verdict, error,
+                             progress["status"], progress["visited"], progress["next_order"], progress["reached_order"]])
     print(scale, report["summary"]["modes"], dict(scores))
+    for row, (name, _, _) in zip(report["frames"], labels, strict=True):
+        order = row["progress"]["reached_order"]
+        if order is not None and (not row["fix"] or name != stops[order]):
+            raise SystemExit("路线进度错误推进")
+    if scale != 0.75 and report["summary"]["progress"]["status"] != "complete":
+        raise SystemExit("路线未完成")
+    if "lower" not in located and report["summary"]["progress"]["visited"] != 2:
+        raise SystemExit("地下入口失联时必须停在第 3 个目标")
     if scores["wrong"] or scores["false_positive"]:
         raise SystemExit("检测到错误输出，请检查逐帧报告")
     # 基线中 0.75 倍的 lower 暂时无法锁定，其余测试路段必须能恢复。

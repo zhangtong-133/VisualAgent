@@ -67,6 +67,12 @@
 
 启动、失联及跳变后需两帧一致。稳定时仅搜索上一位置附近，低分或位移异常时当帧回退全局，每秒按采集时间复核。局部相似纹理仍可能造成短时误锁。0.7.0 在 12 个候选样区的三组模拟回放中正确定位 175/210，21 帧应暂停画面均未输出。0.75 倍时新增 B1 样区连续 8 帧缺少地标。
 
+### 路线进度
+
+`track-global` 加 `--route` 可回放原始路线，LKMapTools 另加 `--points`。每帧 `progress` 记录已访问数、总数、下一目标原始序号和到达事件。仅按顺序推进，连续两次有效定位进入半径才确认。默认 `--radius 2`，密集点最多取邻点间距的 45%。同坐标重复点需先离开再返回，可闭合路线以回到起点完成一圈。
+
+距离和偏移均使用地图世界单位。只对当前同层线段计算偏离距离，超过 `--corridor 12` 暂停方向提示，回到范围内继续。失联、图层不符或缺失节点时不推进。直线偏移仅描述相对位置，无法判定地形通行或采集成功。
+
 ## 复测
 
 在项目根目录使用 Python 3.12 和[视觉环境](../README.md#视觉感知)。[独立应用](../apps/roco-guide/src/roco_guide/minimap/)复用通用回放和路径规划，不采集桌面或操作游戏。
@@ -81,7 +87,7 @@ $d = 'data/roco/bwiki-s3-26a5d14'
 & $guide locate-global --image data/roco/global-run/west.png --region 744 24 192 192 --zoom 8 --tile-root $d --area G -2 0 2 2 --area B1 0 0 2 2
 # 复用上一步缓存，生成切换回放及逐帧报告。下面的命令仅检索回放途经的五个已收录区域。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/switching.py --tile-root $d --output data/roco/switch-run
-& $guide track-global --manifest data/roco/switch-run/1.0/minimap.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
+& $guide track-global --manifest data/roco/switch-run/1.0/minimap.json --route data/roco/switch-run/1.0/route.json --tile-root $d --zoom 8 --area G 6 -2 2 2 --area G -2 0 2 2 --area B1 0 0 2 2 --area B2 0 2 2 2 --area G -8 0 2 2
 # 多区域复测输出每组 JSON 和汇总 CSV。缓存齐全后可去掉 --download，每次使用新输出目录。
 .\.venv\Scripts\python apps/roco-guide/benchmarks/regions.py --tile-root $d --output data/roco/stress-run --download
 & $guide cache-tiles --tile-root $d --layer G --zoom 8 --tiles 4 -5 3 3 --download

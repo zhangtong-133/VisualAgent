@@ -142,6 +142,26 @@ class GlobalSearchTests(unittest.TestCase):
         self.assertEqual(rows[4]["reason"], "confirming")
         self.assertIsNone(rows[4]["fix"])
 
+    def test_cli_follow_uses_confirmed_world_positions_only(self):
+        (self.root / "frame.png").write_bytes(cv2.imencode(".png", self.scene(self.a))[1].tobytes())
+        (self.root / "grid.txt").write_text(".")
+        frames = [dict(image="frame.png", calibration_id="a", captured_ms=t, evaluated_ms=t+1)
+                  for t in (0, 100, 200)]
+        manifest = self.root / "recording.json"
+        manifest.write_text(json.dumps(dict(map="grid.txt", source_size=[960, 540], region=REGION,
+                                            calibration_id="a", max_frame_age_ms=50, frames=frames)))
+        x, y = self.ground.to_world(210, 150)
+        route = self.root / "route.json"
+        route.write_text(json.dumps(dict(name="test", nodes=[dict(x=x, y=y, layer="G")])))
+        with redirect_stdout(StringIO()) as stdout:
+            status = main(["track-global", "--manifest", str(manifest), "--tile-root", str(self.root),
+                           "--zoom", "8", "--area", "G", "-2", "1", "2", "2", "--route", str(route)])
+        self.assertEqual(status, 0)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual([row["progress"]["status"] for row in report["frames"]],
+                         ["paused", "confirming", "complete"])
+        self.assertEqual(report["summary"]["progress"]["visited"], 1)
+
     def test_cli_and_unknown_region(self):
         image = self.root / "帧.png"
         image.write_bytes(cv2.imencode(".png", self.scene(self.b))[1].tobytes())
