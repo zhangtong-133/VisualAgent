@@ -1,6 +1,7 @@
 """全局定位和局部追踪切换。只有已确认的位置能进入后续追踪。"""
 
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from math import dist
@@ -13,6 +14,7 @@ from visual_agent.application.replay.runner import replay_frames
 from visual_agent.capabilities.perception.frame import Frame
 
 from ..follow import RouteFollower
+from ..progress import open_progress
 from ..tiles import TileRegion
 from .global_search import GlobalFix, GlobalIndex
 from .matching import EdgeMap
@@ -110,7 +112,9 @@ class AutoTracker:
 
 
 def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: float | None,
-                    *, follower: RouteFollower | None = None) -> dict:
+                    *, follower: RouteFollower | None = None, progress_path: Path | None = None) -> dict:
+    if progress_path is not None and follower is None:
+        raise ValueError("--progress 需要同时指定 --route")
     data = read_manifest(path)
     config = data.pop("minimap", {})
     if not isinstance(config, dict):
@@ -136,24 +140,44 @@ def track_recording(path: Path, root: Path, regions: list[TileRegion], scale: fl
         raise ValueError("需要正方形小地图 region")
     index = GlobalIndex(root, regions, region.width, scale, calibration_id=recording.grid.calibration_id)
     tracker = AutoTracker(index)
+    progress_rows = []
+
+    def advance(fix: GlobalFix | None) -> None:
+        if follower is None:
+            return
+        if fix is None or fix.region is None:
+            progress = follower.update(None, None)
+        else:
+            progress = follower.update(fix.world, fix.region.layer)
+        if save is not None:
+            save()
+        progress_rows.append(asdict(progress))
+
+    def invalidate() -> None:
+        # 回放器提前拒绝的帧也必须打断连续到达确认。
+        tracker.reset()
+        advance(None)
 
     def observe(view: Frame, times: dict[str, int]) -> TrackHint:
         start = perf_counter_ns()
         result = tracker.locate(view)
         times["match"] = perf_counter_ns() - start
+        advance(result.fix)
         return result
 
-    report = replay_frames(recording, observe, on_invalid=tracker.reset)
+    session = open_progress(progress_path, follower) if progress_path is not None else nullcontext()
+    with session as save:
+        start_visited = follower.visited if follower else 0
+        report = replay_frames(recording, observe, on_invalid=invalidate)
     for row in report["frames"]:
         row.setdefault("mode", "paused")
         row.setdefault("fix", None)
-        if follower is not None:
-            # 包括被回放器提前拒绝的帧，防止隔着无效帧累计到达确认。
-            fix = row["fix"]
-            progress = follower.update(fix["world"], fix["region"]["layer"]) if fix else follower.update(None, None)
-            row["progress"] = asdict(progress)
     if follower is not None:
-        report["summary"]["progress"] = report["frames"][-1]["progress"]
+        for row, progress in zip(report["frames"], progress_rows, strict=True):
+            row["progress"] = progress
+        report["summary"]["progress"] = progress_rows[-1]
+        if progress_path is not None:
+            report["summary"]["start_visited"] = start_visited
     report["summary"]["modes"] = dict(Counter(row["mode"] for row in report["frames"]))
     report["summary"]["located"] = sum(row["fix"] is not None for row in report["frames"])
     return report

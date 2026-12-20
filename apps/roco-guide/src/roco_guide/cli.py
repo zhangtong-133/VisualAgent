@@ -31,6 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     track = commands.add_parser("track-global", allow_abbrev=False, help="回放小地图并自动切换全局搜索与局部追踪")
     track.add_argument("--manifest", required=True, type=Path, help="回放清单或 minimap.json")
     track.add_argument("--route", type=Path, help="按顺序跟随原始路线 JSON")
+    track.add_argument("--progress", type=Path, help="新建或续用路线进度 SQLite 文件")
     track.add_argument("--points", type=Path, help="LKMapTools 同版点位库")
     track.add_argument("--radius", type=float, help="到达半径，默认 2 个世界单位")
     track.add_argument("--corridor", type=float, help="偏航距离，默认 12 个世界单位")
@@ -185,7 +186,8 @@ def _run(args: argparse.Namespace) -> dict:
                 follower = RouteFollower(load_route(args.route, args.points), **options)
             elif any(value is not None for value in (args.points, args.radius, args.corridor)):
                 raise ValueError("--points、--radius 和 --corridor 需要同时指定 --route")
-            return track_recording(args.manifest, args.tile_root, regions, args.scale, follower=follower)
+            return track_recording(args.manifest, args.tile_root, regions, args.scale,
+                                   follower=follower, progress_path=args.progress)
         view = Frame.from_image(read_image(args.image)).crop(BoundingBox(*args.region))
         if view.info.size[0] != view.info.size[1]:
             raise ValueError("小地图裁剪区域必须为正方形")

@@ -40,6 +40,7 @@ class RouteFollower:
             raise ValueError("到达半径必须为正且小于有限的偏航阈值")
         self.radius = radius
         self.corridor = corridor
+        self.source_closed = route.source_closed
         self.points = {n.order: n.point for segment in route.segments for n in segment.nodes}
         self.gaps = {b.order: b.reason for b in route.breaks if b.reason != BreakReason.LAYER_CHANGE}
         # 断点占用原序号。闭环若已显式返回起点，保留该次访问，不再追加一次。
@@ -52,6 +53,24 @@ class RouteFollower:
         self.visited = 0
         self.inside = False
         self.departed = True
+
+    def _requires_departure(self, visited: int) -> bool:
+        if not 0 < visited < self.total:
+            return False
+        previous = self.points.get(visited - 1)
+        target = self.points.get(visited % self.count)
+        return (previous is not None and target is not None and previous.layer == target.layer
+                and (previous.x, previous.y) == (target.x, target.y))
+
+    def restore(self, visited: int, departed: bool) -> None:
+        """只恢复已确认的访问和离开事件，禁止越过不可解析的目标。"""
+        if type(visited) is not int or not 0 <= visited <= min(self.gaps, default=self.total):
+            raise ValueError("路线进度超出可达范围")
+        if type(departed) is not bool or (not departed and not self._requires_departure(visited)):
+            raise ValueError("路线进度中的离开状态无效")
+        self.visited = visited
+        self.departed = departed
+        self.inside = False
 
     def _arrival_radius(self, order: int, target: Point) -> float:
         # 相邻采集点可能小于默认半径。两个到达圆之间留出间隔，避免驻足时误计两次。
@@ -104,10 +123,8 @@ class RouteFollower:
             if self.visited == self.total:
                 return Progress("complete", self.visited, self.total, reached_order=order)
             next_order = self.visited % self.count
-            following = self.points.get(next_order)
             # 同坐标的连续访问需要离开后重返，跨层同坐标则由图层区分。
-            self.departed = (following is None or following.layer != layer
-                             or end != (following.x, following.y))
+            self.departed = not self._requires_departure(self.visited)
             return Progress("reached", self.visited, self.total, next_order, reached_order=order)
 
         self.inside = False

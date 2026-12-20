@@ -1,13 +1,18 @@
 import json
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from roco_guide.follow import RouteFollower
+from roco_guide.progress import open_progress
 from roco_guide.routes import load_route
 
 
 class FollowTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "progress.db"
+
     def route(self, *nodes, closed=False):
         path = Path(self.enterContext(TemporaryDirectory())) / "route.json"
         data = {"name": "路线", "closed": closed,
@@ -80,6 +85,65 @@ class FollowTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(follower.update((0, 0), "G").visited, 1)
         self.assertEqual(self.reach(follower, (1, 0)).status, "complete")
+
+    def test_resume_duplicate_before_and_after_departure(self):
+        route = self.route((0, 0, "G"), (0, 0, "G"))
+        follower = RouteFollower(route)
+        with open_progress(self.path, follower) as save:
+            self.reach(follower, (0, 0))
+            save()
+        follower = RouteFollower(route)
+        with open_progress(self.path, follower) as save:
+            self.assertEqual(follower.update((0, 0), "G").status, "waiting_departure")
+            follower.update((5, 0), "G")
+            save()
+            follower.update((0, 0), "G")
+            save()
+        with open_progress(self.path, follower) as save:
+            self.assertEqual(self.reach(follower, (0, 0)).status, "complete")
+            save()
+
+    def test_closed_resume_and_concurrent_update(self):
+        route = self.route((0, 0, "G"), (10, 0, "G"), closed=True)
+        first, stale = RouteFollower(route), RouteFollower(route)
+        with open_progress(self.path, first) as save, open_progress(self.path, stale) as other:
+            for point in [(0, 0), (10, 0)]:
+                self.reach(first, point)
+                save()
+            self.reach(stale, (0, 0))
+            with self.assertRaisesRegex(ValueError, "其他回放"):
+                other()
+        with open_progress(self.path, stale) as save:
+            self.assertEqual(stale.visited, 2)
+            self.assertEqual(self.reach(stale, (0, 0)).status, "complete")
+            save()
+
+    def test_reject_changed_route_parameters_or_unknown_file(self):
+        route = self.route((0, 0, "G"))
+        self.path.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "无法读写"), open_progress(self.path, RouteFollower(route)):
+            self.fail()
+        self.assertEqual(self.path.read_bytes(), b"unrelated")
+        self.path.unlink()
+        with open_progress(self.path, RouteFollower(route)):
+            pass
+        for changed in [RouteFollower(self.route((1, 0, "G"))), RouteFollower(self.route((0, 0, "B1"))),
+                        RouteFollower(route, radius=1), RouteFollower(route, corridor=15)]:
+            with self.assertRaisesRegex(ValueError, "不一致"), open_progress(self.path, changed):
+                self.fail()
+
+    def test_reject_incompatible_version_and_impossible_state(self):
+        route = self.route((0, 0, "G"), (1, 0, None), (5, 0, "G"))
+        follower = RouteFollower(route)
+        with open_progress(self.path, follower):
+            pass
+        for values in [(2, 0, 1), (1, 2, 1), (1, -1, 1), (1, 1, 0), (1, 1, 2)]:
+            db = sqlite3.connect(self.path)
+            with db:
+                db.execute("UPDATE route_progress SET version=?, visited=?, departed=?", values)
+            db.close()
+            with self.assertRaises(ValueError), open_progress(self.path, follower):
+                self.fail()
 
     def test_invalid_thresholds_and_radius_boundary(self):
         route = self.route((0, 0, "G"))

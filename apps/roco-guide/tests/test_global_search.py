@@ -153,14 +153,29 @@ class GlobalSearchTests(unittest.TestCase):
         x, y = self.ground.to_world(210, 150)
         route = self.root / "route.json"
         route.write_text(json.dumps(dict(name="test", nodes=[dict(x=x, y=y, layer="G")])))
+        args = ["track-global", "--manifest", str(manifest), "--tile-root", str(self.root),
+                "--zoom", "8", "--area", "G", "-2", "1", "2", "2", "--route", str(route)]
         with redirect_stdout(StringIO()) as stdout:
-            status = main(["track-global", "--manifest", str(manifest), "--tile-root", str(self.root),
-                           "--zoom", "8", "--area", "G", "-2", "1", "2", "2", "--route", str(route)])
+            status = main(args)
         self.assertEqual(status, 0)
         report = json.loads(stdout.getvalue())
         self.assertEqual([row["progress"]["status"] for row in report["frames"]],
                          ["paused", "confirming", "complete"])
         self.assertEqual(report["summary"]["progress"]["visited"], 1)
+        self.assertNotIn("start_visited", report["summary"])
+
+        # 模拟整段回放尚未返回就退出，已到达的目标仍应写入，重启后不重复发事件。
+        args.extend(["--progress", str(self.root / "run.db")])
+        with patch("visual_agent.application.replay.runner.Report.result", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                main(args)
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(main(args), 0)
+        resumed = json.loads(stdout.getvalue())
+        self.assertEqual(resumed["summary"]["start_visited"], 1)
+        for row in resumed["frames"]:
+            self.assertEqual(row["progress"]["status"], "complete")
+            self.assertIsNone(row["progress"]["reached_order"])
 
     def test_cli_and_unknown_region(self):
         image = self.root / "帧.png"
